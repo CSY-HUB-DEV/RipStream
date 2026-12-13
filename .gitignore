@@ -1,5 +1,6 @@
 __pycache__/
 *.pyc
+.pytest_cache/
 .venv/
 .env
 downloads/*
@@ -8,4 +9,3 @@ cookies/*
 !cookies/.gitkeep
 *.part
 settings.json
-cookies/douyin.txt
