@@ -3,8 +3,8 @@
 A **local-first** tool for downloading media from social platforms, built step by step.
 Runs on your own computer and is reachable only from that computer.
 
-> **Status: Step 1 of 7 — Douyin single-link download.**
-> Weibo, Xiaohongshu, X and Bilibili, bulk queues, the web UI, images/live photos and
+> **Status: Step 2 of 7 — Douyin downloads with a parallel queue.**
+> Weibo, Xiaohongshu, X and Bilibili, pause/cancel, the web UI, images/live photos and
 > Docker come in later steps (see [Roadmap](#roadmap)).
 
 ## Features (so far)
@@ -15,6 +15,8 @@ Runs on your own computer and is reachable only from that computer.
 - Resumes from a partial `.part` file if a download is interrupted
 - If no clean version can be found, the job is **flagged `needs_decision`** and waits: you choose
   *download watermarked anyway* or *skip*. Other jobs keep going meanwhile.
+- **Bulk downloads:** paste many links at once. Small files download in parallel; big files (over 500 MB by default) take their turn one at a time
+- One failed link never stops the others
 - Failures are marked immediately with a readable reason (no silent retries)
 - Everything saves to one flat folder (`downloads/` by default, or any folder you choose and the tool remembers)
 
@@ -122,16 +124,45 @@ Cookies expire after a while. If downloads start failing with errors about cooki
    - `bytes_done` / `bytes_total` show how much is downloaded
 6. When `status` is `done`, the **`path`** field gives the exact location of your video.
 
-You can submit several links one after another. Right now they download **one at a time, in order**.
-Parallel downloads and the large-file lane arrive in step 2.
-
 **See everything at once:** `GET /api/jobs` lists all jobs from this session.
 
-### 6. Understanding job statuses
+### 6. Download many links at once
+
+1. On `/docs`, open **`POST /api/jobs/bulk`** → **Try it out**.
+2. Put every link (or full share text) in the list, one per line of the list, and press **Execute**:
+   ```json
+   {
+     "urls": [
+       "https://v.douyin.com/AAAAAAA/",
+       "https://v.douyin.com/BBBBBBB/",
+       "https://v.douyin.com/CCCCCCC/"
+     ]
+   }
+   ```
+3. You get one job per link back. Blank entries and exact duplicates are ignored. Up to 100 links per request
+   (send more in batches).
+4. Watch them with `GET /api/jobs` (everything) or `GET /api/queue` (a quick count per status).
+
+**How the queue works:**
+- Links are looked up a few at a time (3), so a big paste doesn't get you rate-limited by the platform.
+- Each file is then placed in a **lane** by its size:
+  - **small lane** (under 500 MB): up to **4 downloads at the same time**
+  - **large lane** (500 MB or more, or size unknown): **one at a time**, so a multi-GB video never competes with another one
+- The two lanes are independent: a huge video downloading never holds up your small files.
+- Jobs waiting for a free slot show `waiting`. Every job has a `lane` field so you can see where it went.
+- A video that is waiting for your watermark decision doesn't use up any slot.
+- If you send the same video twice, each copy is saved under its own name (`name.mp4`, `name (1).mp4`), never overwriting.
+
+You can still use `POST /api/jobs` for one link at a time; it goes through the same queue.
+
+You can change the numbers (see [Configuration](#configuration)), for example to run 2 large downloads at once.
+
+### 7. Understanding job statuses
 
 | status | meaning | what you do |
 |---|---|---|
-| `queued` / `resolving` | finding the real video address | wait |
+| `queued` / `resolving` | finding the real video address and file size | wait |
+| `waiting` | ready, waiting for a free download slot in its lane | wait |
 | `downloading` | saving to disk | wait |
 | `done` | finished; see `path` | enjoy |
 | `needs_decision` | only a **watermarked** copy exists | choose below |
@@ -146,7 +177,7 @@ Other jobs keep downloading while one waits for your decision.
 **When a job `failed`:** nothing is retried automatically. Fix the cause (see below), then submit the link again with
 `POST /api/jobs`. If a large download was interrupted, the new attempt **continues from where it stopped** instead of restarting.
 
-### 7. Troubleshooting
+### 8. Troubleshooting
 
 | What you see | Likely cause and fix |
 |---|---|
@@ -160,10 +191,10 @@ Other jobs keep downloading while one waits for your decision.
 Douyin changes its site often, so a link that worked last week may need a fresh cookie file or an updated yt-dlp
 (`pip install -U yt-dlp`).
 
-### 8. Good to know
+### 9. Good to know
 
 - The tool only listens on your own computer (`127.0.0.1`) and has **no login**. Keep it that way; see [Security](#️-security-there-is-no-login).
-- Very large files (several GB) are streamed to disk in small pieces, so they won't exhaust your memory.
+- Very large files (several GB) are streamed to disk in small pieces, so they won't exhaust your memory, and they download one at a time.
 - All files go into one flat folder, with no sub-folders.
 - Only download content you own or have permission to save (see [Responsible use](#responsible-use)).
 
@@ -231,7 +262,11 @@ Environment variables (all optional):
 | `DOUYIN_COOKIES` | `./cookies/douyin.txt` | cookies file path |
 | `HOST` | `127.0.0.1` | interface to listen on |
 | `PORT` | `8000` | port |
-| `MAX_CONCURRENT` | `1` | simultaneous downloads (replaced by the two-lane queue in step 2) |
+| `LARGE_FILE_MB` | `500` | files at or above this size (or of unknown size) use the large lane |
+| `MAX_SMALL_CONCURRENT` | `4` | simultaneous downloads in the small lane |
+| `MAX_LARGE_CONCURRENT` | `1` | simultaneous downloads in the large lane |
+| `MAX_RESOLVE_CONCURRENT` | `3` | links looked up at the same time |
+| `MAX_BULK_LINKS` | `100` | most links accepted in one bulk request |
 
 ## ⚠️ Security: there is no login
 
@@ -256,7 +291,7 @@ python -m pytest -q
 ## Roadmap
 
 - [x] **1.** Skeleton, API, resumable streaming download, Douyin single link
-- [ ] **2.** Queue and concurrency: parallel small files, one-at-a-time large files
+- [x] **2.** Queue and concurrency: parallel small files, one-at-a-time large files
 - [ ] **3.** Pause / cancel per item
 - [ ] **4.** More platforms: Weibo, Xiaohongshu, X, Bilibili (mixed batches)
 - [ ] **5.** Web UI: batch paste, live progress, duplicate prompt, watermark decision buttons

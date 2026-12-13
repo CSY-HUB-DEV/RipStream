@@ -18,5 +18,14 @@ DOUYIN_COOKIES = Path(os.getenv("DOUYIN_COOKIES", BASE_DIR / "cookies" / "douyin
 HOST = os.getenv("HOST", "127.0.0.1")
 PORT = int(os.getenv("PORT", "8003"))
 
-# How many downloads run at once (step 2 replaces this with the two-lane queue).
-MAX_CONCURRENT = int(os.getenv("MAX_CONCURRENT", "1"))
+# ---- Queue (step 2) -------------------------------------------------------
+# Two lanes: files smaller than LARGE_FILE_MB use the "small" lane (several at
+# once); bigger files, or files whose size is unknown, use the "large" lane
+# (one at a time by default).
+LARGE_FILE_MB = int(os.getenv("LARGE_FILE_MB", "500"))
+MAX_SMALL_CONCURRENT = int(os.getenv("MAX_SMALL_CONCURRENT", "4"))
+MAX_LARGE_CONCURRENT = int(os.getenv("MAX_LARGE_CONCURRENT", "1"))
+# How many links are "looked up" at the same time (kept low to avoid being rate-limited).
+MAX_RESOLVE_CONCURRENT = int(os.getenv("MAX_RESOLVE_CONCURRENT", "3"))
+# Most links accepted in one bulk request.
+MAX_BULK_LINKS = int(os.getenv("MAX_BULK_LINKS", "100"))

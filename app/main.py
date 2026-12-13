@@ -5,7 +5,7 @@ from fastapi import FastAPI, HTTPException
 
 from . import config, settings
 from .manager import JobManager
-from .models import Job, JobRequest, SettingsUpdate
+from .models import BulkRequest, Job, JobRequest, SettingsUpdate
 
 
 @asynccontextmanager
@@ -36,6 +36,25 @@ async def health():
 async def create_job(req: JobRequest):
     """Start a download. `url` may be a link or the whole Douyin share text."""
     return _mgr(app).submit(req.url)
+
+
+@app.post("/api/jobs/bulk", response_model=List[Job])
+async def create_jobs_bulk(req: BulkRequest):
+    """Start many downloads at once. Each entry is a link or a full share text."""
+    if len(req.urls) > config.MAX_BULK_LINKS:
+        raise HTTPException(
+            400, f"Too many links in one request (max {config.MAX_BULK_LINKS}). Send them in batches."
+        )
+    jobs = _mgr(app).submit_many(req.urls)
+    if not jobs:
+        raise HTTPException(400, "No links found in the request.")
+    return jobs
+
+
+@app.get("/api/queue")
+async def queue_summary():
+    """How many jobs are in each state, and the queue limits in use."""
+    return _mgr(app).summary()
 
 
 @app.get("/api/jobs", response_model=List[Job])

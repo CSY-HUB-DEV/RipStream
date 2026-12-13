@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Iterable, Optional
 
 import httpx
 
@@ -24,14 +24,36 @@ def safe_filename(title: str, media_id: str, suffix: str = "", ext: str = ".mp4"
     return f"{stem}_{media_id}{suffix}{ext}"
 
 
-def unique_path(folder: Path, name: str) -> Path:
-    """Never overwrite: add (1), (2)... if the name exists."""
+def unique_path(folder: Path, name: str, taken: Iterable[str] = ()) -> Path:
+    """Never overwrite: add (1), (2)... if the name exists or is being downloaded right now.
+
+    `taken` holds names other jobs are currently writing, so two jobs for the same
+    video can't write into the same file at the same time.
+    """
+    taken = set(taken)
     path = folder / name
     n = 1
-    while path.exists():
+    while path.exists() or path.name in taken:
         path = folder / f"{Path(name).stem} ({n}){Path(name).suffix}"
         n += 1
     return path
+
+
+async def probe_size(client: httpx.AsyncClient, url: str, headers: dict) -> Optional[int]:
+    """Ask the server how big the file is, without downloading it. None if unknown."""
+    try:
+        async with client.stream(
+            "GET", url, headers={**headers, "Range": "bytes=0-0"}, follow_redirects=True
+        ) as r:
+            cr = r.headers.get("content-range")  # "bytes 0-0/12345"
+            if cr and "/" in cr and cr.rsplit("/", 1)[1].isdigit():
+                return int(cr.rsplit("/", 1)[1])
+            cl = r.headers.get("content-length", "")
+            if r.status_code == 200 and cl.isdigit():
+                return int(cl)
+    except httpx.HTTPError:
+        pass
+    return None
 
 
 async def download_file(
