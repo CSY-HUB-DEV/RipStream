@@ -1,0 +1,269 @@
+# Media Downloader
+
+A **local-first** tool for downloading media from social platforms, built step by step.
+Runs on your own computer and is reachable only from that computer.
+
+> **Status: Step 1 of 7 — Douyin single-link download.**
+> Weibo, Xiaohongshu, X and Bilibili, bulk queues, the web UI, images/live photos and
+> Docker come in later steps (see [Roadmap](#roadmap)).
+
+## Features (so far)
+
+- Paste a Douyin link **or the whole share text** Douyin copies to your clipboard
+- Fetches the original **un-watermarked** file and the best available quality
+- Streams straight to disk in 1 MiB chunks, so multi-GB files don't exhaust memory
+- Resumes from a partial `.part` file if a download is interrupted
+- If no clean version can be found, the job is **flagged `needs_decision`** and waits: you choose
+  *download watermarked anyway* or *skip*. Other jobs keep going meanwhile.
+- Failures are marked immediately with a readable reason (no silent retries)
+- Everything saves to one flat folder (`downloads/` by default, or any folder you choose and the tool remembers)
+
+## Supported platforms
+
+| Platform | Videos | Images | Live photos | Notes |
+|---|---|---|---|---|
+| Douyin | ✅ | ⏳ step 6 | ⏳ step 6 | clean (no watermark) file when available; cookies usually needed |
+| Weibo | ⏳ | ⏳ | n/a | planned (step 4) |
+| Xiaohongshu | ⏳ | ⏳ | ⏳ | planned (step 4) |
+| X (Twitter) | ⏳ | ⏳ | n/a | planned (step 4) |
+| Bilibili | ⏳ | n/a | n/a | planned (step 4) |
+
+✅ = working, ⏳ = not built yet. This table is updated as each platform is added.
+
+## Quick start
+
+Requires Python 3.10+ (ffmpeg is needed from step 4 onward).
+
+```bash
+python -m venv .venv
+source .venv/bin/activate        # Windows PowerShell: .venv\Scripts\activate
+pip install -r requirements.txt
+python run.py
+```
+
+Then open **http://127.0.0.1:8000/docs**. New to the tool? Follow the [User guide](#user-guide) below.
+
+## User guide
+
+This guide covers everything the tool can do today: **setting up, choosing where files are saved,
+and downloading Douyin videos**. New sections are added here as more platforms arrive.
+
+### 1. Install (one time)
+
+1. Install **Python 3.10 or newer** from python.org (on Windows, tick *"Add Python to PATH"*).
+2. Open a terminal **in the project folder** (the one containing `run.py`).
+3. Create an isolated environment and install the dependencies:
+   ```bash
+   python -m venv .venv
+   .venv\Scripts\activate           # Windows PowerShell   (Mac/Linux: source .venv/bin/activate)
+   pip install -r requirements.txt
+   ```
+   You only do this once. Each time you come back, you just re-activate the environment (the `activate` line).
+
+### 2. Start and stop the tool
+
+- **Start:** with the environment activated, run `python run.py`. Leave that terminal window open.
+- **Use it:** open **http://127.0.0.1:8000/docs** in your browser. This page lists every action the tool
+  offers. Click an action to open it, press **Try it out**, fill in the box, then press **Execute**. The answer
+  appears just below.
+- **Stop:** click the terminal and press **Ctrl+C**.
+
+> The job list lives in memory, so it resets when you stop the tool. Files already downloaded are not affected.
+
+### 3. Choose where your files are saved (do this once)
+
+By default, files go to the `downloads/` folder inside the project. To use a folder of your choice:
+
+1. On the `/docs` page, open **`PUT /api/settings`** → **Try it out**.
+2. Replace the example text with your full folder path and press **Execute**:
+   ```json
+   { "download_dir": "C:/Users/YourName/Downloads/media" }
+   ```
+   Mac/Linux example: `"/Users/yourname/Downloads/media"`. On Windows use forward slashes, as above,
+   or write every backslash twice (`C:\\Users\\YourName\\...`).
+3. A response with `"source": "settings.json"` means it worked. The folder is created if needed and the choice
+   is **remembered permanently**, so you never have to set it again when you restart.
+
+**Check the current folder:** open `GET /api/settings` → Try it out → Execute.
+**Change it later:** repeat step 2 with a new path. It applies to *new* downloads; files already saved stay where they were.
+**Go back to the default:** use `DELETE /api/settings/download-dir`.
+
+If you get *"The DOWNLOAD_DIR environment variable is set..."*, a leftover terminal setting is overriding it.
+Close the terminal and open a new one (or run `Remove-Item Env:DOWNLOAD_DIR` in PowerShell / `unset DOWNLOAD_DIR`
+on Mac/Linux), then restart the tool. More detail in [Choosing where files are saved](#choosing-where-files-are-saved).
+
+### 4. Add your Douyin cookies (usually required)
+
+Douyin often refuses requests that don't look like they come from a real browser. Giving the tool a cookie file fixes this.
+You do **not** need to be logged in; the browser just needs to have visited Douyin recently.
+
+1. In Chrome, Edge or Firefox, open **douyin.com**, let it load, and watch a video or two.
+   Solve any slider/captcha if one appears.
+2. Install a cookie-export extension such as **"Get cookies.txt LOCALLY"**.
+3. While on douyin.com, export cookies in **Netscape `cookies.txt`** format.
+4. Save the file as **`cookies/douyin.txt`** inside the project folder.
+5. Open `GET /api/health`; it should show `"douyin_cookies_found": true`.
+
+Cookies expire after a while. If downloads start failing with errors about cookies, export a fresh file and replace the old one.
+**Never share or commit your cookies file**; it can be used to access your account. (`cookies/` is git-ignored.)
+
+### 5. Download a Douyin video
+
+1. In the Douyin app or website, tap **Share → Copy link**.
+2. On `/docs`, open **`POST /api/jobs`** → **Try it out**.
+3. Paste what you copied as the `url`. A bare link works, and so does the **whole share text** Douyin copies
+   (the tool finds the link inside it):
+   ```json
+   { "url": "https://v.douyin.com/XXXXXXX/" }
+   ```
+4. Press **Execute**. The response contains an **`id`**; copy it.
+5. Open **`GET /api/jobs/{job_id}`**, paste the `id`, and Execute. Repeat to watch progress:
+   - `status` moves from `resolving` to `downloading` to `done`
+   - `bytes_done` / `bytes_total` show how much is downloaded
+6. When `status` is `done`, the **`path`** field gives the exact location of your video.
+
+You can submit several links one after another. Right now they download **one at a time, in order**.
+Parallel downloads and the large-file lane arrive in step 2.
+
+**See everything at once:** `GET /api/jobs` lists all jobs from this session.
+
+### 6. Understanding job statuses
+
+| status | meaning | what you do |
+|---|---|---|
+| `queued` / `resolving` | finding the real video address | wait |
+| `downloading` | saving to disk | wait |
+| `done` | finished; see `path` | enjoy |
+| `needs_decision` | only a **watermarked** copy exists | choose below |
+| `failed` | something went wrong; read `error` | see troubleshooting |
+
+**When a video is `needs_decision`:** the tool could not find a clean version and will not download anything until you choose.
+- To download it anyway: `POST /api/jobs/{job_id}/accept-watermarked` (saved with a `_watermarked` suffix in the file name).
+- To skip it: `POST /api/jobs/{job_id}/skip`.
+
+Other jobs keep downloading while one waits for your decision.
+
+**When a job `failed`:** nothing is retried automatically. Fix the cause (see below), then submit the link again with
+`POST /api/jobs`. If a large download was interrupted, the new attempt **continues from where it stopped** instead of restarting.
+
+### 7. Troubleshooting
+
+| What you see | Likely cause and fix |
+|---|---|
+| `Fresh cookies (not necessarily logged in) are needed` | Add or refresh `cookies/douyin.txt` (section 4) and run `pip install -U yt-dlp`. |
+| `Video not found in share page data` | Douyin showed a placeholder page. Refresh your cookies. If the video was deleted or private, it can't be downloaded. |
+| `No Douyin link found` | The pasted text had no Douyin link. Copy it again from the app. |
+| `This is an image post` | Image and live-photo posts are not supported yet (step 6). |
+| Job is `done` but you can't find the file | Open `GET /api/health` and look at `download_dir`, or read the job's `path`. |
+| Anything else | Run `python diagnose.py "<your link or share text>"` and read the output. It shows what each stage sees and never prints cookie values, so it is safe to share when asking for help. |
+
+Douyin changes its site often, so a link that worked last week may need a fresh cookie file or an updated yt-dlp
+(`pip install -U yt-dlp`).
+
+### 8. Good to know
+
+- The tool only listens on your own computer (`127.0.0.1`) and has **no login**. Keep it that way; see [Security](#️-security-there-is-no-login).
+- Very large files (several GB) are streamed to disk in small pieces, so they won't exhaust your memory.
+- All files go into one flat folder, with no sub-folders.
+- Only download content you own or have permission to save (see [Responsible use](#responsible-use)).
+
+## Choosing where files are saved
+
+By default, files go to the `downloads/` folder inside the project. You can pick any folder **once**
+and the tool remembers it forever, with no flags to type on each start.
+
+**Set it (first time, or whenever you want to change it):**
+
+1. Start the app (`python run.py`) and open **http://127.0.0.1:8000/docs**.
+2. Expand `PUT /api/settings` → *Try it out*.
+3. Enter a **full path** and click *Execute*:
+   ```json
+   { "download_dir": "C:\\Users\\YourName\\Downloads\\media" }
+   ```
+   (Mac/Linux example: `"/Users/yourname/Downloads/media"`. On Windows, write each backslash twice or use forward slashes: `"C:/Users/YourName/Downloads/media"`.)
+4. The folder is created if needed and the choice is saved to `settings.json`, so it **survives restarts**.
+
+**Check it:** `GET /api/settings` shows the current folder and where the setting comes from
+(`default`, `settings.json` or `environment`). Each finished job also reports its full file `path`.
+
+**Go back to the default:** `DELETE /api/settings/download-dir`.
+
+**Prefer editing a file?** Create `settings.json` next to `run.py` and restart:
+```json
+{ "download_dir": "C:/Users/YourName/Downloads/media" }
+```
+
+Notes:
+- A change applies to **new** downloads. Files already saved stay where they are.
+- The `DOWNLOAD_DIR` environment variable, if set, overrides everything (handy for Docker later). The API
+  will refuse to change the folder while it is set.
+- `settings.json` is git-ignored, so your personal paths are never committed.
+
+## Cookies (optional, but often needed for Douyin)
+
+Some Douyin links only work when you look "logged in". To provide that:
+
+1. Log into douyin.com in your browser.
+2. Export cookies in **Netscape `cookies.txt` format** using a browser extension
+   (for example "Get cookies.txt LOCALLY" on Chrome/Edge/Firefox).
+3. Save the file as `cookies/douyin.txt`.
+
+`GET /api/health` shows `douyin_cookies_found: true` when it's picked up.
+The `cookies/` folder is git-ignored. **Never commit or share your cookies file**;
+it grants access to your account.
+
+## Troubleshooting a link
+
+```bash
+python diagnose.py "<paste the link or full share text>"
+```
+
+Prints what each stage sees (cookies loaded, video ID, share-page status, why no video was found).
+It never prints cookie values, so it is safe to paste when asking for help.
+
+## Configuration
+
+Environment variables (all optional):
+
+| variable | default | purpose |
+|---|---|---|
+| `DOWNLOAD_DIR` | *(unset)* | overrides the saved download folder (see above) |
+| `DOUYIN_COOKIES` | `./cookies/douyin.txt` | cookies file path |
+| `HOST` | `127.0.0.1` | interface to listen on |
+| `PORT` | `8000` | port |
+| `MAX_CONCURRENT` | `1` | simultaneous downloads (replaced by the two-lane queue in step 2) |
+
+## ⚠️ Security: there is no login
+
+This tool has **no authentication**. It listens on `127.0.0.1` (this computer only) so nobody
+else can reach it. **Do not** set `HOST=0.0.0.0`, and do not expose it through a tunnel,
+port-forward or public host, until authentication has been added. Otherwise anyone who finds the
+address can use your machine and bandwidth as a downloader.
+
+## Tests
+
+```bash
+python -m pytest -q
+```
+
+## Known limitations
+
+- Douyin changes its pages and signing often. When it breaks, the error says whether the
+  share-page method or the yt-dlp fallback failed. Updating yt-dlp (`pip install -U yt-dlp`) often helps.
+- Image posts and live photos are not supported yet (step 6).
+- Not tested here against live Douyin traffic. Please report what happens on your first real links.
+
+## Roadmap
+
+- [x] **1.** Skeleton, API, resumable streaming download, Douyin single link
+- [ ] **2.** Queue and concurrency: parallel small files, one-at-a-time large files
+- [ ] **3.** Pause / cancel per item
+- [ ] **4.** More platforms: Weibo, Xiaohongshu, X, Bilibili (mixed batches)
+- [ ] **5.** Web UI: batch paste, live progress, duplicate prompt, watermark decision buttons
+- [ ] **6.** Images and live photos (MP4)
+- [ ] **7.** Dockerfile and final README
+
+## Responsible use
+
+Only download content you own or have permission to save, and follow each platform's terms and
+your local copyright law. Removing a watermark does not change who owns the content.
