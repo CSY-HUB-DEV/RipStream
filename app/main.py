@@ -70,24 +70,54 @@ async def get_job(job_id: str):
     return job
 
 
-@app.post("/api/jobs/{job_id}/accept-watermarked", response_model=Job)
-async def accept_watermarked(job_id: str):
+def _act(job_id: str, action):
+    """Run a manager action on a job: 404 if unknown, 409 if not allowed in its current state."""
     if job_id not in _mgr(app).jobs:
         raise HTTPException(404, "No such job")
     try:
-        return _mgr(app).accept_watermarked(job_id)
+        return action(job_id)
     except ValueError as e:
         raise HTTPException(409, str(e))
+
+
+@app.post("/api/jobs/retry-failed", response_model=List[Job])
+async def retry_failed():
+    """Put every failed job back in the queue. Running downloads are not affected."""
+    return _mgr(app).retry_failed()
+
+
+@app.post("/api/jobs/{job_id}/accept-watermarked", response_model=Job)
+async def accept_watermarked(job_id: str):
+    return _act(job_id, _mgr(app).accept_watermarked)
 
 
 @app.post("/api/jobs/{job_id}/skip", response_model=Job)
 async def skip_watermarked(job_id: str):
-    if job_id not in _mgr(app).jobs:
-        raise HTTPException(404, "No such job")
-    try:
-        return _mgr(app).skip_watermarked(job_id)
-    except ValueError as e:
-        raise HTTPException(409, str(e))
+    return _act(job_id, _mgr(app).skip_watermarked)
+
+
+@app.post("/api/jobs/{job_id}/pause", response_model=Job)
+async def pause_job(job_id: str):
+    """Stop this download but keep what is already saved, so it can be resumed."""
+    return _act(job_id, _mgr(app).pause)
+
+
+@app.post("/api/jobs/{job_id}/resume", response_model=Job)
+async def resume_job(job_id: str):
+    """Continue a paused download from where it stopped."""
+    return _act(job_id, _mgr(app).resume)
+
+
+@app.post("/api/jobs/{job_id}/cancel", response_model=Job)
+async def cancel_job(job_id: str):
+    """Stop this download for good and delete the partly downloaded file."""
+    return _act(job_id, _mgr(app).cancel)
+
+
+@app.post("/api/jobs/{job_id}/retry", response_model=Job)
+async def retry_job(job_id: str):
+    """Re-queue a failed or cancelled job immediately (same job, no re-pasting)."""
+    return _act(job_id, _mgr(app).retry)
 
 
 def _settings_view() -> dict:

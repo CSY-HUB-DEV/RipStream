@@ -1,16 +1,20 @@
-"""Job manager (step 2): parallel queue with a small-file lane and a large-file lane.
+"""Job manager (step 3): two-lane queue plus per-item pause / resume / cancel / retry.
 
 Life of a job:
-  queued -> resolving -> (needs_decision) -> waiting -> downloading -> done / failed
+  queued -> resolving -> (needs_decision) -> waiting -> downloading -> done
+                                   any active state -> paused / cancelled / failed
+  paused -> (resume) -> queued ...        failed / cancelled -> (retry) -> queued ...
 
 * Looking up links is limited (MAX_RESOLVE_CONCURRENT) so a big paste doesn't
   hammer the platform.
 * After lookup we ask the server for the file size and pick a lane:
     - small lane: files under LARGE_FILE_MB, MAX_SMALL_CONCURRENT at once
     - large lane: big or unknown-size files, MAX_LARGE_CONCURRENT (default 1) at once
-  The lanes are independent, so a 5 GB download never blocks small files, and two
-  huge files never compete for disk and bandwidth.
-* A job waiting for your watermark decision holds no slot.
+* Pause stops the download and keeps the partial `.part` file; resume continues
+  from that byte. Cancel stops it and deletes the partial file.
+* Retry re-queues the SAME job (same id, same row in a future UI) straight away.
+  It only waits for a free slot in its lane, never for the other videos to finish,
+  and it never disturbs downloads that are already running.
 * Each job is its own task: one failure never affects the others.
 """
 from __future__ import annotations
@@ -18,7 +22,8 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections import Counter
-from typing import Dict, List, Set
+from pathlib import Path
+from typing import Dict, List, Optional, Set
 
 import httpx
 
@@ -27,6 +32,11 @@ from .downloader import download_file, probe_size, safe_filename, unique_path
 from .errors import ExtractionError
 from .extractors import douyin
 from .models import Job, JobStatus, MediaInfo
+
+S = JobStatus
+PAUSABLE = {S.QUEUED, S.RESOLVING, S.WAITING, S.DOWNLOADING}
+CANCELLABLE = {S.QUEUED, S.RESOLVING, S.NEEDS_DECISION, S.WAITING, S.DOWNLOADING, S.PAUSED}
+RETRYABLE = {S.FAILED, S.CANCELLED}
 
 
 def choose_lane(size: int | None) -> str:
@@ -41,6 +51,9 @@ class JobManager:
         self.jobs: Dict[str, Job] = {}
         self._media: Dict[str, MediaInfo] = {}
         self._decisions: Dict[str, asyncio.Event] = {}
+        self._accepted_wm: Set[str] = set()       # jobs where you already accepted a watermarked copy
+        self._intent: Dict[str, str] = {}         # "pause" / "cancel" requested for a job
+        self._job_tasks: Dict[str, asyncio.Task] = {}
         self._reserved: Set[str] = set()          # file names being written right now
         self._tasks: Set[asyncio.Task] = set()    # keep references so tasks aren't garbage-collected
         self._resolve_sem = asyncio.Semaphore(config.MAX_RESOLVE_CONCURRENT)
@@ -55,14 +68,21 @@ class JobManager:
             t.cancel()
         await self._client.aclose()
 
-    # ------------------------------------------------------------ public
+    # ------------------------------------------------------------ starting jobs
+    def _start(self, job: Job) -> None:
+        """(Re)start a job's background task. Waits for any previous task of the same job to unwind first."""
+        previous = self._job_tasks.get(job.id)
+        self._decisions[job.id] = asyncio.Event()
+        self._intent.pop(job.id, None)
+        task = asyncio.create_task(self._run(job, previous))
+        self._job_tasks[job.id] = task
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
     def submit(self, text: str) -> Job:
         job = Job(id=uuid.uuid4().hex[:10], input=text)
         self.jobs[job.id] = job
-        self._decisions[job.id] = asyncio.Event()
-        task = asyncio.create_task(self._run(job))
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        self._start(job)
         return job
 
     def submit_many(self, texts: List[str]) -> List[Job]:
@@ -76,21 +96,73 @@ class JobManager:
             jobs.append(self.submit(text))
         return jobs
 
+    # ------------------------------------------------------------ watermark decision
     def accept_watermarked(self, job_id: str) -> Job:
         job = self.jobs[job_id]
-        if job.status != JobStatus.NEEDS_DECISION:
+        if job.status != S.NEEDS_DECISION:
             raise ValueError("This job is not waiting for a watermark decision.")
+        self._accepted_wm.add(job_id)
         self._decisions[job_id].set()
         return job
 
     def skip_watermarked(self, job_id: str) -> Job:
         job = self.jobs[job_id]
-        if job.status != JobStatus.NEEDS_DECISION:
+        if job.status != S.NEEDS_DECISION:
             raise ValueError("This job is not waiting for a watermark decision.")
-        job.status = JobStatus.FAILED
+        job.status = S.FAILED
         job.error = "Skipped: watermark could not be removed."
         self._decisions[job_id].set()
         return job
+
+    # ------------------------------------------------------------ pause / resume / cancel / retry
+    def _stop_task(self, job: Job, intent: str) -> bool:
+        """Ask the job's task to stop. Returns True if a live task was cancelled."""
+        self._intent[job.id] = intent
+        task = self._job_tasks.get(job.id)
+        if task and not task.done():
+            task.cancel()
+            return True
+        return False
+
+    def pause(self, job_id: str) -> Job:
+        job = self.jobs[job_id]
+        if job.status not in PAUSABLE:
+            raise ValueError(f"A job that is '{job.status.value}' cannot be paused.")
+        job.status = S.PAUSED
+        self._stop_task(job, "pause")      # frees its download slot straight away
+        return job
+
+    def resume(self, job_id: str) -> Job:
+        job = self.jobs[job_id]
+        if job.status != S.PAUSED:
+            raise ValueError("Only a paused job can be resumed.")
+        job.status = S.QUEUED
+        job.error = None
+        self._start(job)                   # continues from the partial file
+        return job
+
+    def cancel(self, job_id: str) -> Job:
+        job = self.jobs[job_id]
+        if job.status not in CANCELLABLE:
+            raise ValueError(f"A job that is '{job.status.value}' cannot be cancelled.")
+        job.status = S.CANCELLED
+        job.error = None
+        if not self._stop_task(job, "cancel"):
+            self._cleanup_part(job)        # nothing running, so delete the partial file now
+        return job
+
+    def retry(self, job_id: str) -> Job:
+        job = self.jobs[job_id]
+        if job.status not in RETRYABLE:
+            raise ValueError("Only a failed or cancelled job can be retried.")
+        job.status = S.QUEUED
+        job.error = None
+        self._start(job)
+        return job
+
+    def retry_failed(self) -> List[Job]:
+        """Retry every failed job at once. Running downloads are not touched."""
+        return [self.retry(j.id) for j in list(self.jobs.values()) if j.status == S.FAILED]
 
     def summary(self) -> dict:
         counts = Counter(j.status.value for j in self.jobs.values())
@@ -104,12 +176,38 @@ class JobManager:
         }
 
     # ------------------------------------------------------------ internals
-    async def _run(self, job: Job) -> None:
+    @staticmethod
+    def _part_of(job: Job) -> Optional[Path]:
+        return Path(job.path + ".part") if job.path else None
+
+    def _cleanup_part(self, job: Job) -> None:
+        part = self._part_of(job)
+        try:
+            if part and part.exists():
+                part.unlink()
+        except OSError:
+            pass  # best effort; a leftover .part is harmless
+        job.bytes_done = 0
+
+    def _pick_destination(self, job: Job, media: MediaInfo, suffix: str) -> Path:
+        # Continue an earlier partial download into the same file if there is one.
+        if job.path:
+            previous = Path(job.path)
+            part = Path(job.path + ".part")
+            if part.exists() and not previous.exists() and previous.name not in self._reserved:
+                return previous
+        name = safe_filename(media.title, media.media_id, suffix)
+        return unique_path(settings.get_download_dir(), name, self._reserved)
+
+    async def _run(self, job: Job, previous: Optional[asyncio.Task] = None) -> None:
         reserved_name = None
         try:
+            if previous is not None and not previous.done():
+                await asyncio.wait([previous])   # let the old run finish unwinding first
+
             # 1) look up the link and the file size (limited parallelism)
             async with self._resolve_sem:
-                job.status = JobStatus.RESOLVING
+                job.status = S.RESOLVING
                 media = await douyin.extract(job.input, config.DOUYIN_COOKIES)
                 size = await probe_size(self._client, media.url, media.headers)
             self._media[job.id] = media
@@ -118,25 +216,25 @@ class JobManager:
             job.bytes_total = size
             job.lane = choose_lane(size)
 
-            # 2) watermark decision (holds no download slot)
-            suffix = ""
-            if not media.watermark_free:
-                job.status = JobStatus.NEEDS_DECISION
+            # 2) watermark decision (holds no download slot; asked only once per job)
+            suffix = "" if media.watermark_free else "_watermarked"
+            if not media.watermark_free and job.id not in self._accepted_wm:
+                job.status = S.NEEDS_DECISION
                 await self._decisions[job.id].wait()
-                if job.status == JobStatus.FAILED:  # user chose to skip
+                if job.status == S.FAILED:  # user chose to skip
                     return
-                suffix = "_watermarked"
 
             # 3) wait for a free slot in this job's lane, then download
-            job.status = JobStatus.WAITING
+            job.status = S.WAITING
             async with self._lane_sem[job.lane]:
-                job.status = JobStatus.DOWNLOADING
-                name = safe_filename(media.title, media.media_id, suffix)
-                dest = unique_path(settings.get_download_dir(), name, self._reserved)
+                job.status = S.DOWNLOADING
+                dest = self._pick_destination(job, media, suffix)
                 reserved_name = dest.name
                 self._reserved.add(reserved_name)
                 job.filename = dest.name
                 job.path = str(dest.resolve())
+                part = dest.with_name(dest.name + ".part")
+                job.bytes_done = part.stat().st_size if part.exists() else 0
 
                 def progress(done: int, total):
                     job.bytes_done = done
@@ -144,13 +242,21 @@ class JobManager:
                         job.bytes_total = total
 
                 await download_file(self._client, media.url, dest, media.headers, progress)
-            job.status = JobStatus.DONE
+            job.status = S.DONE
         except asyncio.CancelledError:
-            raise
+            intent = self._intent.get(job.id)
+            if intent == "cancel":
+                job.status = S.CANCELLED
+                self._cleanup_part(job)
+                return
+            if intent == "pause":
+                job.status = S.PAUSED
+                return
+            raise                              # real shutdown
         except ExtractionError as e:
-            job.status, job.error = JobStatus.FAILED, str(e)
-        except Exception as e:  # network drop etc. -> mark failed, user retries manually
-            job.status, job.error = JobStatus.FAILED, f"Download failed: {e}"
+            job.status, job.error = S.FAILED, str(e)
+        except Exception as e:  # network drop etc. -> mark failed, user retries
+            job.status, job.error = S.FAILED, f"Download failed: {e}"
         finally:
             if reserved_name:
                 self._reserved.discard(reserved_name)

@@ -3,8 +3,8 @@
 A **local-first** tool for downloading media from social platforms, built step by step.
 Runs on your own computer and is reachable only from that computer.
 
-> **Status: Step 2 of 7 — Douyin downloads with a parallel queue.**
-> Weibo, Xiaohongshu, X and Bilibili, pause/cancel, the web UI, images/live photos and
+> **Status: Step 3 of 7 — Douyin downloads with a parallel queue, plus pause, resume, cancel and retry.**
+> Weibo, Xiaohongshu, X and Bilibili, the web UI, images/live photos and
 > Docker come in later steps (see [Roadmap](#roadmap)).
 
 ## Features (so far)
@@ -16,6 +16,7 @@ Runs on your own computer and is reachable only from that computer.
 - If no clean version can be found, the job is **flagged `needs_decision`** and waits: you choose
   *download watermarked anyway* or *skip*. Other jobs keep going meanwhile.
 - **Bulk downloads:** paste many links at once. Small files download in parallel; big files (over 500 MB by default) take their turn one at a time
+- **Pause, resume, cancel and retry** on each individual link; a failed link can be retried instantly without waiting for the other downloads
 - One failed link never stops the others
 - Failures are marked immediately with a readable reason (no silent retries)
 - Everything saves to one flat folder (`downloads/` by default, or any folder you choose and the tool remembers)
@@ -157,16 +158,40 @@ You can still use `POST /api/jobs` for one link at a time; it goes through the s
 
 You can change the numbers (see [Configuration](#configuration)), for example to run 2 large downloads at once.
 
-### 7. Understanding job statuses
+### 7. Pause, resume, cancel and retry
+
+Every link (job) has its own controls. On `/docs`, open the action, press **Try it out**, paste the job's `id`, and **Execute**.
+
+| I want to... | Use | What happens |
+|---|---|---|
+| Stop a download for now | `POST /api/jobs/{job_id}/pause` | Stops right away and frees its download slot so the next link can start. What was already downloaded is **kept**. |
+| Continue a paused download | `POST /api/jobs/{job_id}/resume` | Carries on **from where it stopped**, into the same file. |
+| Abandon a link | `POST /api/jobs/{job_id}/cancel` | Stops it and **deletes** the partly downloaded file. Works on waiting, paused and downloading links. |
+| Try a failed link again | `POST /api/jobs/{job_id}/retry` | Puts the **same job** straight back in the queue. No need to paste the link again. |
+| Retry every failed link | `POST /api/jobs/retry-failed` | Re-queues all failed jobs at once. |
+
+**Retrying never disturbs the rest of the queue.** A retried link doesn't wait for the other videos to finish; it only waits
+for a free slot in its lane (a small file can start as soon as one of the 4 small slots is free). Downloads already running keep going,
+and videos that finished are never downloaded again.
+
+A job that was interrupted halfway (for example, the network dropped) keeps its partial file, so **retry continues from that point**
+instead of starting over. A cancelled job starts from scratch if you retry it.
+
+Rules: you can't pause a finished job, resume one that isn't paused, or retry one that hasn't failed or been cancelled. The tool
+answers with a short message explaining why instead of doing anything.
+
+### 8. Understanding job statuses
 
 | status | meaning | what you do |
 |---|---|---|
 | `queued` / `resolving` | finding the real video address and file size | wait |
 | `waiting` | ready, waiting for a free download slot in its lane | wait |
 | `downloading` | saving to disk | wait |
+| `paused` | stopped by you; partial file kept | `resume` when ready |
 | `done` | finished; see `path` | enjoy |
 | `needs_decision` | only a **watermarked** copy exists | choose below |
-| `failed` | something went wrong; read `error` | see troubleshooting |
+| `failed` | something went wrong; read `error` | fix the cause, then `retry` (see troubleshooting) |
+| `cancelled` | stopped by you; partial file deleted | `retry` if you change your mind |
 
 **When a video is `needs_decision`:** the tool could not find a clean version and will not download anything until you choose.
 - To download it anyway: `POST /api/jobs/{job_id}/accept-watermarked` (saved with a `_watermarked` suffix in the file name).
@@ -174,10 +199,10 @@ You can change the numbers (see [Configuration](#configuration)), for example to
 
 Other jobs keep downloading while one waits for your decision.
 
-**When a job `failed`:** nothing is retried automatically. Fix the cause (see below), then submit the link again with
-`POST /api/jobs`. If a large download was interrupted, the new attempt **continues from where it stopped** instead of restarting.
+**When a job `failed`:** nothing is retried automatically. Fix the cause (see below), then use `POST /api/jobs/{job_id}/retry`
+(or `POST /api/jobs/retry-failed` for all of them). If a large download was interrupted, the retry **continues from where it stopped**.
 
-### 8. Troubleshooting
+### 9. Troubleshooting
 
 | What you see | Likely cause and fix |
 |---|---|
@@ -191,7 +216,7 @@ Other jobs keep downloading while one waits for your decision.
 Douyin changes its site often, so a link that worked last week may need a fresh cookie file or an updated yt-dlp
 (`pip install -U yt-dlp`).
 
-### 9. Good to know
+### 10. Good to know
 
 - The tool only listens on your own computer (`127.0.0.1`) and has **no login**. Keep it that way; see [Security](#️-security-there-is-no-login).
 - Very large files (several GB) are streamed to disk in small pieces, so they won't exhaust your memory, and they download one at a time.
@@ -292,7 +317,7 @@ python -m pytest -q
 
 - [x] **1.** Skeleton, API, resumable streaming download, Douyin single link
 - [x] **2.** Queue and concurrency: parallel small files, one-at-a-time large files
-- [ ] **3.** Pause / cancel per item
+- [x] **3.** Pause / resume / cancel per item, plus one-click retry for failed items
 - [ ] **4.** More platforms: Weibo, Xiaohongshu, X, Bilibili (mixed batches)
 - [ ] **5.** Web UI: batch paste, live progress, duplicate prompt, watermark decision buttons
 - [ ] **6.** Images and live photos (MP4)

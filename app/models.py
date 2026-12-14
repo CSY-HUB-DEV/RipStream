@@ -11,8 +11,10 @@ class JobStatus(str, Enum):
     NEEDS_DECISION = "needs_decision"  # watermark could not be removed
     WAITING = "waiting"                # ready, waiting for a free download slot
     DOWNLOADING = "downloading"
+    PAUSED = "paused"                  # stopped by you; the partial file is kept
     DONE = "done"
     FAILED = "failed"
+    CANCELLED = "cancelled"            # stopped by you; the partial file is deleted
 
 
 @dataclass
