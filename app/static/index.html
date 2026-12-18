@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Media Downloader</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="top">
+    <h1>Media Downloader</h1>
+    <div class="meta">
+      <span id="cookies" class="chip" hidden></span>
+      <button id="folderBtn" class="linkbtn" type="button" title="Change where files are saved">
+        Saving to <span id="folderText">…</span>
+      </button>
+    </div>
+  </header>
+
+  <main>
+    <p id="offline" class="offline" hidden>Can't reach the downloader. Check that <code>python run.py</code> is still running.</p>
+
+    <section class="paste">
+      <label for="links">Paste links</label>
+      <textarea id="links" rows="4" spellcheck="false"
+        placeholder="One link per line. A full Douyin share text works too."></textarea>
+      <div class="paste-actions">
+        <button id="addBtn" class="primary" type="button">Download</button>
+        <span id="addMsg" role="status"></span>
+      </div>
+    </section>
+
+    <section id="overview" aria-label="Queue overview" hidden>
+      <div id="barline" class="barline"></div>
+      <div id="legend" class="legendrow"></div>
+    </section>
+
+    <div id="groups"></div>
+    <p id="empty" class="empty">Nothing in the queue yet. Paste some links above and press Download.</p>
+  </main>
+
+  <dialog id="folderDlg">
+    <form id="folderForm">
+      <h2>Save folder</h2>
+      <p class="hint">New downloads go here. Files you already downloaded stay where they are.</p>
+      <label for="folderInput">Full folder path</label>
+      <input id="folderInput" type="text" autocomplete="off" spellcheck="false"
+             placeholder="C:/Users/YourName/Downloads/media">
+      <p id="folderErr" class="err" role="alert"></p>
+      <div class="dlg-actions">
+        <button id="folderReset" class="small" type="button">Use default folder</button>
+        <span class="grow"></span>
+        <button id="folderCancel" class="small" type="button">Cancel</button>
+        <button class="primary" type="submit">Save folder</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" role="status" hidden></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

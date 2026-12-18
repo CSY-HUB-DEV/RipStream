@@ -1,7 +1,11 @@
 from contextlib import asynccontextmanager
 from typing import List
 
+from pathlib import Path
+
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from . import config, settings
 from .manager import JobManager
@@ -16,7 +20,26 @@ async def lifespan(app: FastAPI):
     await app.state.manager.close()
 
 
-app = FastAPI(title="Media Downloader", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="Media Downloader", version="0.4.0", lifespan=lifespan)
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+class NoCacheStatic(StaticFiles):
+    """Always re-check files, so an updated page shows up after you replace it."""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+app.mount("/static", NoCacheStatic(directory=STATIC_DIR), name="static")
+
+
+@app.get("/", include_in_schema=False)
+async def index():
+    return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 def _mgr(app_: FastAPI) -> JobManager:
@@ -29,6 +52,7 @@ async def health():
         "ok": True,
         "download_dir": str(settings.get_download_dir().resolve()),
         "douyin_cookies_found": config.DOUYIN_COOKIES.exists(),
+        "max_bulk_links": config.MAX_BULK_LINKS,
     }
 
 
@@ -94,6 +118,31 @@ async def accept_watermarked(job_id: str):
 @app.post("/api/jobs/{job_id}/skip", response_model=Job)
 async def skip_watermarked(job_id: str):
     return _act(job_id, _mgr(app).skip_watermarked)
+
+
+@app.post("/api/jobs/clear-finished")
+async def clear_finished():
+    """Remove done, skipped and cancelled jobs from the list. Files stay on disk."""
+    return {"removed": _mgr(app).clear_finished()}
+
+
+@app.post("/api/jobs/{job_id}/download-again", response_model=Job)
+async def download_again(job_id: str):
+    """For a duplicate: download it anyway (saved under a new name)."""
+    return _act(job_id, _mgr(app).download_again)
+
+
+@app.post("/api/jobs/{job_id}/skip-duplicate", response_model=Job)
+async def skip_duplicate(job_id: str):
+    """For a duplicate: don't download it."""
+    return _act(job_id, _mgr(app).skip_duplicate)
+
+
+@app.delete("/api/jobs/{job_id}")
+async def remove_job(job_id: str):
+    """Take a finished, failed or cancelled job off the list. Downloaded files stay on disk."""
+    _act(job_id, _mgr(app).remove)
+    return {"removed": job_id}
 
 
 @app.post("/api/jobs/{job_id}/pause", response_model=Job)

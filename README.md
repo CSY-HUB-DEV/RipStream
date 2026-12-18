@@ -3,8 +3,8 @@
 A **local-first** tool for downloading media from social platforms, built step by step.
 Runs on your own computer and is reachable only from that computer.
 
-> **Status: Step 3 of 7 — Douyin downloads with a parallel queue, plus pause, resume, cancel and retry.**
-> Weibo, Xiaohongshu, X and Bilibili, the web UI, images/live photos and
+> **Status: Step 4 of 7 — a web page for Douyin downloads: paste links, watch the queue, retry failures.**
+> Weibo, Xiaohongshu, X and Bilibili, images/live photos and
 > Docker come in later steps (see [Roadmap](#roadmap)).
 
 ## Features (so far)
@@ -15,6 +15,8 @@ Runs on your own computer and is reachable only from that computer.
 - Resumes from a partial `.part` file if a download is interrupted
 - If no clean version can be found, the job is **flagged `needs_decision`** and waits: you choose
   *download watermarked anyway* or *skip*. Other jobs keep going meanwhile.
+- **A web page** at `http://127.0.0.1:8000`: paste links, see at a glance what is downloading, waiting, failed or done, and act on each link with buttons
+- **Duplicate warning:** a video you already downloaded is flagged and waits for your choice (*download again* or *skip*)
 - **Bulk downloads:** paste many links at once. Small files download in parallel; big files (over 500 MB by default) take their turn one at a time
 - **Pause, resume, cancel and retry** on each individual link; a failed link can be retried instantly without waiting for the other downloads
 - One failed link never stops the others
@@ -26,16 +28,16 @@ Runs on your own computer and is reachable only from that computer.
 | Platform | Videos | Images | Live photos | Notes |
 |---|---|---|---|---|
 | Douyin | ✅ | ⏳ step 6 | ⏳ step 6 | clean (no watermark) file when available; cookies usually needed |
-| Weibo | ⏳ | ⏳ | n/a | planned (step 4) |
-| Xiaohongshu | ⏳ | ⏳ | ⏳ | planned (step 4) |
-| X (Twitter) | ⏳ | ⏳ | n/a | planned (step 4) |
-| Bilibili | ⏳ | n/a | n/a | planned (step 4) |
+| Weibo | ⏳ | ⏳ | n/a | planned (step 5) |
+| Xiaohongshu | ⏳ | ⏳ | ⏳ | planned (step 5) |
+| X (Twitter) | ⏳ | ⏳ | n/a | planned (step 5) |
+| Bilibili | ⏳ | n/a | n/a | planned (step 5) |
 
 ✅ = working, ⏳ = not built yet. This table is updated as each platform is added.
 
 ## Quick start
 
-Requires Python 3.10+ (ffmpeg is needed from step 4 onward).
+Requires Python 3.10+ (ffmpeg is needed from step 5 onward).
 
 ```bash
 python -m venv .venv
@@ -44,12 +46,16 @@ pip install -r requirements.txt
 python run.py
 ```
 
-Then open **http://127.0.0.1:8000/docs**. New to the tool? Follow the [User guide](#user-guide) below.
+Then open **http://127.0.0.1:8000** in your browser. New to the tool? Follow the [User guide](#user-guide) below.
 
 ## User guide
 
 This guide covers everything the tool can do today: **setting up, choosing where files are saved,
 and downloading Douyin videos**. New sections are added here as more platforms arrive.
+
+The **web page** (`http://127.0.0.1:8000`) is the easiest way to use the tool, and section 3 explains it. The
+`/docs` page (`http://127.0.0.1:8000/docs`) offers the same actions as plain forms; the later sections show those too, which is handy
+for scripting or when you want to see exactly what the tool does.
 
 ### 1. Install (one time)
 
@@ -66,16 +72,55 @@ and downloading Douyin videos**. New sections are added here as more platforms a
 ### 2. Start and stop the tool
 
 - **Start:** with the environment activated, run `python run.py`. Leave that terminal window open.
-- **Use it:** open **http://127.0.0.1:8000/docs** in your browser. This page lists every action the tool
-  offers. Click an action to open it, press **Try it out**, fill in the box, then press **Execute**. The answer
-  appears just below.
+- **Use it:** open **http://127.0.0.1:8000** in your browser (the web page, see section 3). For the advanced
+  version, **http://127.0.0.1:8000/docs** lists every action the tool offers: click an action, press **Try it out**,
+  fill in the box, then press **Execute**.
 - **Stop:** click the terminal and press **Ctrl+C**.
 
 > The job list lives in memory, so it resets when you stop the tool. Files already downloaded are not affected.
 
-### 3. Choose where your files are saved (do this once)
+### 3. Using the web page
 
-By default, files go to the `downloads/` folder inside the project. To use a folder of your choice:
+Start the tool (`python run.py`) and open **http://127.0.0.1:8000**.
+
+**Add links.** Paste them into the big box, one link per line (a full Douyin share text on a line works too), then press
+**Download** (or Ctrl+Enter). Blank lines and exact repeats are ignored. Very long lists are sent in batches automatically.
+
+**See what is happening.** The coloured bar and the counts under it show the whole queue at a glance. Click a count to jump to
+that group. Links are sorted into groups, and a group only appears when it has something in it:
+
+| Group | What is in it | What you can do |
+|---|---|---|
+| **Needs your decision** | a video you already downloaded, or one that only exists with a watermark | choose to download it anyway, or skip |
+| **Downloading** | files being saved right now, with progress, size and speed | pause or cancel |
+| **Waiting** | links being looked up, waiting for a free slot, or paused by you | pause, resume or cancel |
+| **Failed** | links that went wrong, with the reason in red | **Retry** one, or **Retry all failed** |
+| **Done** | finished downloads, newest first, with the file location | copy the path, remove from the list, or **Clear finished** |
+| **Skipped and cancelled** | links you skipped or cancelled (closed by default) | retry or remove |
+
+**Retry never gets in the way.** A failed link goes straight back into the queue with one click. It does not wait for the other
+videos to finish, it never disturbs downloads that are already running, and you never have to paste the link again.
+
+**Duplicates.** The tool remembers what you have downloaded (in `history.json`). If you add a video you already have, the row
+shows where the earlier copy is and asks: **Download again** saves a second copy next to it (`name (1).mp4`), **Skip** does nothing.
+If you deleted the earlier file, it is no longer treated as a duplicate.
+
+**Watermarks.** If only a watermarked copy exists, the row says so and waits. **Download with watermark** saves it with a
+`_watermarked` suffix. **Skip** moves it to *Failed* with a note, so you can still retry it later.
+
+**Tidying up.** *Remove* and *Clear finished* only take entries off the list. They **never delete your downloaded files**. Cancelling
+a download does delete its unfinished part.
+
+**Save folder.** Click *Saving to ...* at the top right to see or change where files go. It is remembered permanently (see section 4).
+
+**Cookies.** The label at the top tells you if your Douyin cookies file was found (see section 5).
+
+If a red *"Can't reach the downloader"* message appears, the terminal running `python run.py` was closed. Start it again.
+
+### 4. Choose where your files are saved (do this once)
+
+By default, files go to the `downloads/` folder inside the project. The easiest way to change it is the **Saving to ...** link at the top
+of the web page: type a full folder path and press **Save folder**. Or, on the `/docs` page:
 
 1. On the `/docs` page, open **`PUT /api/settings`** → **Try it out**.
 2. Replace the example text with your full folder path and press **Execute**:
@@ -95,7 +140,7 @@ If you get *"The DOWNLOAD_DIR environment variable is set..."*, a leftover termi
 Close the terminal and open a new one (or run `Remove-Item Env:DOWNLOAD_DIR` in PowerShell / `unset DOWNLOAD_DIR`
 on Mac/Linux), then restart the tool. More detail in [Choosing where files are saved](#choosing-where-files-are-saved).
 
-### 4. Add your Douyin cookies (usually required)
+### 5. Add your Douyin cookies (usually required)
 
 Douyin often refuses requests that don't look like they come from a real browser. Giving the tool a cookie file fixes this.
 You do **not** need to be logged in; the browser just needs to have visited Douyin recently.
@@ -110,7 +155,7 @@ You do **not** need to be logged in; the browser just needs to have visited Douy
 Cookies expire after a while. If downloads start failing with errors about cookies, export a fresh file and replace the old one.
 **Never share or commit your cookies file**; it can be used to access your account. (`cookies/` is git-ignored.)
 
-### 5. Download a Douyin video
+### 6. Download a Douyin video
 
 1. In the Douyin app or website, tap **Share → Copy link**.
 2. On `/docs`, open **`POST /api/jobs`** → **Try it out**.
@@ -127,7 +172,7 @@ Cookies expire after a while. If downloads start failing with errors about cooki
 
 **See everything at once:** `GET /api/jobs` lists all jobs from this session.
 
-### 6. Download many links at once
+### 7. Download many links at once
 
 1. On `/docs`, open **`POST /api/jobs/bulk`** → **Try it out**.
 2. Put every link (or full share text) in the list, one per line of the list, and press **Execute**:
@@ -158,7 +203,7 @@ You can still use `POST /api/jobs` for one link at a time; it goes through the s
 
 You can change the numbers (see [Configuration](#configuration)), for example to run 2 large downloads at once.
 
-### 7. Pause, resume, cancel and retry
+### 8. Pause, resume, cancel and retry
 
 Every link (job) has its own controls. On `/docs`, open the action, press **Try it out**, paste the job's `id`, and **Execute**.
 
@@ -180,7 +225,7 @@ instead of starting over. A cancelled job starts from scratch if you retry it.
 Rules: you can't pause a finished job, resume one that isn't paused, or retry one that hasn't failed or been cancelled. The tool
 answers with a short message explaining why instead of doing anything.
 
-### 8. Understanding job statuses
+### 9. Understanding job statuses
 
 | status | meaning | what you do |
 |---|---|---|
@@ -189,9 +234,11 @@ answers with a short message explaining why instead of doing anything.
 | `downloading` | saving to disk | wait |
 | `paused` | stopped by you; partial file kept | `resume` when ready |
 | `done` | finished; see `path` | enjoy |
+| `duplicate` | you already downloaded this video | `download-again` or `skip-duplicate` |
 | `needs_decision` | only a **watermarked** copy exists | choose below |
 | `failed` | something went wrong; read `error` | fix the cause, then `retry` (see troubleshooting) |
 | `cancelled` | stopped by you; partial file deleted | `retry` if you change your mind |
+| `skipped` | you chose not to download a duplicate | remove it from the list |
 
 **When a video is `needs_decision`:** the tool could not find a clean version and will not download anything until you choose.
 - To download it anyway: `POST /api/jobs/{job_id}/accept-watermarked` (saved with a `_watermarked` suffix in the file name).
@@ -199,14 +246,20 @@ answers with a short message explaining why instead of doing anything.
 
 Other jobs keep downloading while one waits for your decision.
 
+**When a video is a `duplicate`:** `POST /api/jobs/{job_id}/download-again` saves a second copy under a new name;
+`POST /api/jobs/{job_id}/skip-duplicate` does nothing. The job's `duplicate_of` field shows where the earlier copy is.
+
+**Tidying the list:** `DELETE /api/jobs/{job_id}` removes one finished, failed, cancelled or skipped job from the list, and
+`POST /api/jobs/clear-finished` removes all done, skipped and cancelled ones. Downloaded files are never deleted.
+
 **When a job `failed`:** nothing is retried automatically. Fix the cause (see below), then use `POST /api/jobs/{job_id}/retry`
 (or `POST /api/jobs/retry-failed` for all of them). If a large download was interrupted, the retry **continues from where it stopped**.
 
-### 9. Troubleshooting
+### 10. Troubleshooting
 
 | What you see | Likely cause and fix |
 |---|---|
-| `Fresh cookies (not necessarily logged in) are needed` | Add or refresh `cookies/douyin.txt` (section 4) and run `pip install -U yt-dlp`. |
+| `Fresh cookies (not necessarily logged in) are needed` | Add or refresh `cookies/douyin.txt` (section 5) and run `pip install -U yt-dlp`. |
 | `Video not found in share page data` | Douyin showed a placeholder page. Refresh your cookies. If the video was deleted or private, it can't be downloaded. |
 | `No Douyin link found` | The pasted text had no Douyin link. Copy it again from the app. |
 | `This is an image post` | Image and live-photo posts are not supported yet (step 6). |
@@ -216,11 +269,12 @@ Other jobs keep downloading while one waits for your decision.
 Douyin changes its site often, so a link that worked last week may need a fresh cookie file or an updated yt-dlp
 (`pip install -U yt-dlp`).
 
-### 10. Good to know
+### 11. Good to know
 
 - The tool only listens on your own computer (`127.0.0.1`) and has **no login**. Keep it that way; see [Security](#️-security-there-is-no-login).
 - Very large files (several GB) are streamed to disk in small pieces, so they won't exhaust your memory, and they download one at a time.
 - All files go into one flat folder, with no sub-folders.
+- `history.json` (next to `run.py`, git-ignored) remembers what you downloaded so duplicates can be flagged. Deleting a video file means it is no longer treated as a duplicate.
 - Only download content you own or have permission to save (see [Responsible use](#responsible-use)).
 
 ## Choosing where files are saved
@@ -292,6 +346,7 @@ Environment variables (all optional):
 | `MAX_LARGE_CONCURRENT` | `1` | simultaneous downloads in the large lane |
 | `MAX_RESOLVE_CONCURRENT` | `3` | links looked up at the same time |
 | `MAX_BULK_LINKS` | `100` | most links accepted in one bulk request |
+| `HISTORY_FILE` | `./history.json` | where remembered downloads are stored (for duplicate warnings) |
 
 ## ⚠️ Security: there is no login
 
@@ -318,8 +373,8 @@ python -m pytest -q
 - [x] **1.** Skeleton, API, resumable streaming download, Douyin single link
 - [x] **2.** Queue and concurrency: parallel small files, one-at-a-time large files
 - [x] **3.** Pause / resume / cancel per item, plus one-click retry for failed items
-- [ ] **4.** More platforms: Weibo, Xiaohongshu, X, Bilibili (mixed batches)
-- [ ] **5.** Web UI: batch paste, live progress, duplicate prompt, watermark decision buttons
+- [x] **4.** Web UI: batch paste, live progress, status groups, retry buttons, duplicate prompt, watermark decision buttons
+- [ ] **5.** More platforms: Weibo, Xiaohongshu, X, Bilibili (mixed batches)
 - [ ] **6.** Images and live photos (MP4)
 - [ ] **7.** Dockerfile and final README
 

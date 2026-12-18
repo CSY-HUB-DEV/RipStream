@@ -22,7 +22,7 @@ def fakes(monkeypatch, tmp_path):
     async def fake_extract(text, cookies):
         if "bad" in text:
             raise ExtractionError("boom")
-        return MediaInfo("douyin", text.rsplit("/", 1)[-1], "title", "author", text, "/wm/" not in text, {})
+        return MediaInfo("douyin", text.split("//x/", 1)[-1].replace("/", "-"), "title", "author", text, "/wm/" not in text, {})
 
     async def fake_probe(client, url, headers):
         return 1_000_000 if "/small/" in url or "/wm/" in url else 600_000_000
@@ -34,6 +34,7 @@ def fakes(monkeypatch, tmp_path):
         state["dests"].append(dest.name)
         await asyncio.sleep(0.05)
         state["running"][lane] -= 1
+        dest.write_bytes(b"video")             # like a real download, the file now exists
         return dest
 
     monkeypatch.setattr(manager.douyin, "extract", fake_extract)
@@ -101,16 +102,22 @@ def test_watermark_decision_blocks_nothing(fakes):
     assert "_watermarked" in wm.filename
 
 
-def test_same_video_twice_gets_separate_files(fakes):
+def test_same_video_twice_asks_before_downloading_again(fakes):
     async def go():
         mgr = manager.JobManager()
-        mgr.submit("http://x/small/same")
-        mgr.submit("http://x/small/same")     # submit() does not dedupe; only bulk does
-        await asyncio.gather(*mgr._tasks)
+        a = mgr.submit("http://x/small/same")
+        await wait_until(lambda: a.status == JobStatus.DONE)
+        b = mgr.submit("http://x/small/same")
+        await wait_until(lambda: b.status == JobStatus.DUPLICATE)   # flagged, nothing downloaded yet
+        assert b.duplicate_of == a.path
+        mgr.download_again(b.id)
+        await wait_until(lambda: b.status == JobStatus.DONE)
         await mgr.close()
+        return a, b
 
-    asyncio.run(go())
-    assert len(set(fakes["dests"])) == 2      # never both writing to one file
+    a, b = asyncio.run(go())
+    assert a.path != b.path                    # the second copy got its own file name
+    assert len(set(fakes["dests"])) == 2
 
 
 def test_bulk_api(fakes):

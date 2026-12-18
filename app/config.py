@@ -9,6 +9,8 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 #   DOWNLOAD_DIR env var  >  settings.json (saved via the API)  >  this default.
 DEFAULT_DOWNLOAD_DIR = BASE_DIR / "downloads"
 SETTINGS_FILE = Path(os.getenv("SETTINGS_FILE", BASE_DIR / "settings.json"))
+# Remembers what you have downloaded (used to warn about duplicates).
+HISTORY_FILE = Path(os.getenv("HISTORY_FILE", BASE_DIR / "history.json"))
 
 # Optional Netscape-format cookies.txt exported from your browser.
 DOUYIN_COOKIES = Path(os.getenv("DOUYIN_COOKIES", BASE_DIR / "cookies" / "douyin.txt"))

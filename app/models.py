@@ -9,12 +9,14 @@ class JobStatus(str, Enum):
     QUEUED = "queued"                  # waiting to be looked up
     RESOLVING = "resolving"            # finding the real video address and size
     NEEDS_DECISION = "needs_decision"  # watermark could not be removed
+    DUPLICATE = "duplicate"            # already downloaded; waiting for your choice
     WAITING = "waiting"                # ready, waiting for a free download slot
     DOWNLOADING = "downloading"
     PAUSED = "paused"                  # stopped by you; the partial file is kept
     DONE = "done"
     FAILED = "failed"
     CANCELLED = "cancelled"            # stopped by you; the partial file is deleted
+    SKIPPED = "skipped"                # you chose not to download a duplicate
 
 
 @dataclass
@@ -30,9 +32,12 @@ class MediaInfo:
 
 class Job(BaseModel):
     id: str
+    seq: int = 0                    # order the link was added (1, 2, 3...)
     input: str
     status: JobStatus = JobStatus.QUEUED
     platform: Optional[str] = None
+    media_id: Optional[str] = None
+    duplicate_of: Optional[str] = None   # where the earlier copy is, when status is "duplicate"
     title: Optional[str] = None
     author: Optional[str] = None
     watermark_free: Optional[bool] = None

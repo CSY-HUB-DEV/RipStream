@@ -1,9 +1,10 @@
-"""Job manager (step 3): two-lane queue plus per-item pause / resume / cancel / retry.
+"""Job manager (step 4): two-lane queue, per-item controls, duplicate detection.
 
 Life of a job:
-  queued -> resolving -> (needs_decision) -> waiting -> downloading -> done
-                                   any active state -> paused / cancelled / failed
-  paused -> (resume) -> queued ...        failed / cancelled -> (retry) -> queued ...
+  queued -> resolving -> (duplicate) -> (needs_decision) -> waiting -> downloading -> done
+                  any active state -> paused / cancelled / failed
+  paused -> (resume) -> queued ...   failed / cancelled -> (retry) -> queued ...
+  duplicate -> (download again) continues, or (skip) -> skipped
 
 * Looking up links is limited (MAX_RESOLVE_CONCURRENT) so a big paste doesn't
   hammer the platform.
@@ -12,9 +13,11 @@ Life of a job:
     - large lane: big or unknown-size files, MAX_LARGE_CONCURRENT (default 1) at once
 * Pause stops the download and keeps the partial `.part` file; resume continues
   from that byte. Cancel stops it and deletes the partial file.
-* Retry re-queues the SAME job (same id, same row in a future UI) straight away.
-  It only waits for a free slot in its lane, never for the other videos to finish,
-  and it never disturbs downloads that are already running.
+* Retry re-queues the SAME job straight away. It only waits for a free slot in
+  its lane, never for the other videos to finish.
+* A video you already downloaded (remembered in history.json, or earlier in this
+  list) is flagged `duplicate` and waits for your choice. Jobs waiting for a
+  decision hold no download slot.
 * Each job is its own task: one failure never affects the others.
 """
 from __future__ import annotations
@@ -27,7 +30,7 @@ from typing import Dict, List, Optional, Set
 
 import httpx
 
-from . import config, settings
+from . import config, history, settings
 from .downloader import download_file, probe_size, safe_filename, unique_path
 from .errors import ExtractionError
 from .extractors import douyin
@@ -35,8 +38,12 @@ from .models import Job, JobStatus, MediaInfo
 
 S = JobStatus
 PAUSABLE = {S.QUEUED, S.RESOLVING, S.WAITING, S.DOWNLOADING}
-CANCELLABLE = {S.QUEUED, S.RESOLVING, S.NEEDS_DECISION, S.WAITING, S.DOWNLOADING, S.PAUSED}
+CANCELLABLE = {S.QUEUED, S.RESOLVING, S.NEEDS_DECISION, S.DUPLICATE, S.WAITING, S.DOWNLOADING, S.PAUSED}
 RETRYABLE = {S.FAILED, S.CANCELLED}
+REMOVABLE = {S.DONE, S.SKIPPED, S.CANCELLED, S.FAILED}
+CLEARABLE = {S.DONE, S.SKIPPED, S.CANCELLED}           # "Clear finished" (failed ones stay for retry)
+# Earlier jobs in this list in these states make a later identical video a duplicate.
+EARLIER_COPY_STATES = {S.WAITING, S.DOWNLOADING, S.PAUSED, S.NEEDS_DECISION, S.DUPLICATE, S.DONE}
 
 
 def choose_lane(size: int | None) -> str:
@@ -49,9 +56,12 @@ def choose_lane(size: int | None) -> str:
 class JobManager:
     def __init__(self) -> None:
         self.jobs: Dict[str, Job] = {}
+        self._seq = 0
         self._media: Dict[str, MediaInfo] = {}
-        self._decisions: Dict[str, asyncio.Event] = {}
-        self._accepted_wm: Set[str] = set()       # jobs where you already accepted a watermarked copy
+        self._decisions: Dict[str, asyncio.Event] = {}       # watermark choice
+        self._dup_decisions: Dict[str, asyncio.Event] = {}   # duplicate choice
+        self._accepted_wm: Set[str] = set()
+        self._accepted_dup: Set[str] = set()
         self._intent: Dict[str, str] = {}         # "pause" / "cancel" requested for a job
         self._job_tasks: Dict[str, asyncio.Task] = {}
         self._reserved: Set[str] = set()          # file names being written right now
@@ -73,14 +83,17 @@ class JobManager:
         """(Re)start a job's background task. Waits for any previous task of the same job to unwind first."""
         previous = self._job_tasks.get(job.id)
         self._decisions[job.id] = asyncio.Event()
+        self._dup_decisions[job.id] = asyncio.Event()
         self._intent.pop(job.id, None)
+        job.duplicate_of = None
         task = asyncio.create_task(self._run(job, previous))
         self._job_tasks[job.id] = task
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
     def submit(self, text: str) -> Job:
-        job = Job(id=uuid.uuid4().hex[:10], input=text)
+        self._seq += 1
+        job = Job(id=uuid.uuid4().hex[:10], seq=self._seq, input=text)
         self.jobs[job.id] = job
         self._start(job)
         return job
@@ -96,7 +109,7 @@ class JobManager:
             jobs.append(self.submit(text))
         return jobs
 
-    # ------------------------------------------------------------ watermark decision
+    # ------------------------------------------------------------ watermark / duplicate decisions
     def accept_watermarked(self, job_id: str) -> Job:
         job = self.jobs[job_id]
         if job.status != S.NEEDS_DECISION:
@@ -112,6 +125,23 @@ class JobManager:
         job.status = S.FAILED
         job.error = "Skipped: watermark could not be removed."
         self._decisions[job_id].set()
+        return job
+
+    def download_again(self, job_id: str) -> Job:
+        job = self.jobs[job_id]
+        if job.status != S.DUPLICATE:
+            raise ValueError("This job is not waiting for a duplicate decision.")
+        self._accepted_dup.add(job_id)
+        job.duplicate_of = None
+        self._dup_decisions[job_id].set()
+        return job
+
+    def skip_duplicate(self, job_id: str) -> Job:
+        job = self.jobs[job_id]
+        if job.status != S.DUPLICATE:
+            raise ValueError("This job is not waiting for a duplicate decision.")
+        job.status = S.SKIPPED
+        self._dup_decisions[job_id].set()
         return job
 
     # ------------------------------------------------------------ pause / resume / cancel / retry
@@ -147,6 +177,7 @@ class JobManager:
             raise ValueError(f"A job that is '{job.status.value}' cannot be cancelled.")
         job.status = S.CANCELLED
         job.error = None
+        job.duplicate_of = None
         if not self._stop_task(job, "cancel"):
             self._cleanup_part(job)        # nothing running, so delete the partial file now
         return job
@@ -163,6 +194,30 @@ class JobManager:
     def retry_failed(self) -> List[Job]:
         """Retry every failed job at once. Running downloads are not touched."""
         return [self.retry(j.id) for j in list(self.jobs.values()) if j.status == S.FAILED]
+
+    # ------------------------------------------------------------ tidying the list
+    def _forget(self, job_id: str) -> None:
+        for table in (self.jobs, self._media, self._decisions, self._dup_decisions,
+                      self._intent, self._job_tasks):
+            table.pop(job_id, None)
+        self._accepted_wm.discard(job_id)
+        self._accepted_dup.discard(job_id)
+
+    def remove(self, job_id: str) -> None:
+        """Take one finished/failed/cancelled job off the list. Downloaded files are never touched."""
+        job = self.jobs[job_id]
+        if job.status not in REMOVABLE:
+            raise ValueError(f"A job that is '{job.status.value}' cannot be removed. Cancel it first.")
+        if job.status in (S.FAILED, S.CANCELLED):
+            self._cleanup_part(job)        # you gave up on it, so drop the partial file too
+        self._forget(job_id)
+
+    def clear_finished(self) -> int:
+        """Remove done, skipped and cancelled jobs from the list (failed ones stay so you can retry)."""
+        ids = [j.id for j in self.jobs.values() if j.status in CLEARABLE]
+        for job_id in ids:
+            self._forget(job_id)
+        return len(ids)
 
     def summary(self) -> dict:
         counts = Counter(j.status.value for j in self.jobs.values())
@@ -199,6 +254,18 @@ class JobManager:
         name = safe_filename(media.title, media.media_id, suffix)
         return unique_path(settings.get_download_dir(), name, self._reserved)
 
+    def _find_duplicate(self, job: Job, media: MediaInfo) -> Optional[str]:
+        """Where an earlier copy of this video is, or None. Earlier means: on disk, or added earlier in this list."""
+        rec = history.find(media.platform, media.media_id)
+        if rec:
+            return rec["path"]
+        for other in self.jobs.values():
+            if (other.id != job.id and other.seq < job.seq
+                    and other.platform == media.platform and other.media_id == media.media_id
+                    and other.status in EARLIER_COPY_STATES):
+                return other.path or "an earlier link in this list"
+        return None
+
     async def _run(self, job: Job, previous: Optional[asyncio.Task] = None) -> None:
         reserved_name = None
         try:
@@ -212,11 +279,22 @@ class JobManager:
                 size = await probe_size(self._client, media.url, media.headers)
             self._media[job.id] = media
             job.platform, job.title, job.author = media.platform, media.title, media.author
+            job.media_id = media.media_id
             job.watermark_free = media.watermark_free
             job.bytes_total = size
             job.lane = choose_lane(size)
 
-            # 2) watermark decision (holds no download slot; asked only once per job)
+            # 2) already downloaded? ask once (holds no download slot)
+            if job.id not in self._accepted_dup:
+                where = self._find_duplicate(job, media)
+                if where:
+                    job.duplicate_of = where
+                    job.status = S.DUPLICATE
+                    await self._dup_decisions[job.id].wait()
+                    if job.status == S.SKIPPED:
+                        return
+
+            # 3) watermark decision (holds no download slot; asked only once per job)
             suffix = "" if media.watermark_free else "_watermarked"
             if not media.watermark_free and job.id not in self._accepted_wm:
                 job.status = S.NEEDS_DECISION
@@ -224,7 +302,7 @@ class JobManager:
                 if job.status == S.FAILED:  # user chose to skip
                     return
 
-            # 3) wait for a free slot in this job's lane, then download
+            # 4) wait for a free slot in this job's lane, then download
             job.status = S.WAITING
             async with self._lane_sem[job.lane]:
                 job.status = S.DOWNLOADING
@@ -242,6 +320,7 @@ class JobManager:
                         job.bytes_total = total
 
                 await download_file(self._client, media.url, dest, media.headers, progress)
+            history.record(media.platform, media.media_id, media.title, job.path)
             job.status = S.DONE
         except asyncio.CancelledError:
             intent = self._intent.get(job.id)

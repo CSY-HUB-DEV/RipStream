@@ -9,3 +9,4 @@ cookies/*
 !cookies/.gitkeep
 *.part
 settings.json
+history.json
