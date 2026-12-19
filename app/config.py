@@ -31,3 +31,12 @@ MAX_LARGE_CONCURRENT = int(os.getenv("MAX_LARGE_CONCURRENT", "1"))
 MAX_RESOLVE_CONCURRENT = int(os.getenv("MAX_RESOLVE_CONCURRENT", "3"))
 # Most links accepted in one bulk request.
 MAX_BULK_LINKS = int(os.getenv("MAX_BULK_LINKS", "100"))
+
+# ---- Automatic Douyin cookies ------------------------------------------------
+# The tool can fetch fresh Douyin cookies itself with a hidden browser (needs Playwright).
+COOKIES_AUTO_REFRESH = os.getenv("COOKIES_AUTO_REFRESH", "1").lower() not in ("0", "false", "no")
+COOKIE_MAX_AGE_HOURS = float(os.getenv("COOKIE_MAX_AGE_HOURS", "12"))    # older than this counts as stale
+COOKIE_RETRY_MINUTES = float(os.getenv("COOKIE_RETRY_MINUTES", "10"))    # minimum gap between automatic attempts
+COOKIE_SETTLE_SECONDS = float(os.getenv("COOKIE_SETTLE_SECONDS", "8"))   # how long the hidden browser waits on douyin.com
+COOKIE_SIGNIN_SECONDS = int(os.getenv("COOKIE_SIGNIN_SECONDS", "300"))   # longest the visible window may stay open
+COOKIE_PROFILE_DIR = Path(os.getenv("COOKIE_PROFILE_DIR", BASE_DIR / "cookies" / "browser-profile"))

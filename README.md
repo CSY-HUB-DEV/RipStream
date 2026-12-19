@@ -15,7 +15,7 @@ Runs on your own computer and is reachable only from that computer.
 - Resumes from a partial `.part` file if a download is interrupted
 - If no clean version can be found, the job is **flagged `needs_decision`** and waits: you choose
   *download watermarked anyway* or *skip*. Other jobs keep going meanwhile.
-- **A web page** at `http://127.0.0.1:8000`: paste links, see at a glance what is downloading, waiting, failed or done, and act on each link with buttons
+- **A web page** at `http://127.0.0.1:8003`: paste links, see at a glance what is downloading, waiting, failed or done, and act on each link with buttons
 - **Duplicate warning:** a video you already downloaded is flagged and waits for your choice (*download again* or *skip*)
 - **Bulk downloads:** paste many links at once. Small files download in parallel; big files (over 500 MB by default) take their turn one at a time
 - **Pause, resume, cancel and retry** on each individual link; a failed link can be retried instantly without waiting for the other downloads
@@ -46,15 +46,15 @@ pip install -r requirements.txt
 python run.py
 ```
 
-Then open **http://127.0.0.1:8000** in your browser. New to the tool? Follow the [User guide](#user-guide) below.
+Then open **http://127.0.0.1:8003** in your browser. New to the tool? Follow the [User guide](#user-guide) below.
 
 ## User guide
 
 This guide covers everything the tool can do today: **setting up, choosing where files are saved,
 and downloading Douyin videos**. New sections are added here as more platforms arrive.
 
-The **web page** (`http://127.0.0.1:8000`) is the easiest way to use the tool, and section 3 explains it. The
-`/docs` page (`http://127.0.0.1:8000/docs`) offers the same actions as plain forms; the later sections show those too, which is handy
+The **web page** (`http://127.0.0.1:8003`) is the easiest way to use the tool, and section 3 explains it. The
+`/docs` page (`http://127.0.0.1:8003/docs`) offers the same actions as plain forms; the later sections show those too, which is handy
 for scripting or when you want to see exactly what the tool does.
 
 ### 1. Install (one time)
@@ -72,8 +72,8 @@ for scripting or when you want to see exactly what the tool does.
 ### 2. Start and stop the tool
 
 - **Start:** with the environment activated, run `python run.py`. Leave that terminal window open.
-- **Use it:** open **http://127.0.0.1:8000** in your browser (the web page, see section 3). For the advanced
-  version, **http://127.0.0.1:8000/docs** lists every action the tool offers: click an action, press **Try it out**,
+- **Use it:** open **http://127.0.0.1:8003** in your browser (the web page, see section 3). For the advanced
+  version, **http://127.0.0.1:8003/docs** lists every action the tool offers: click an action, press **Try it out**,
   fill in the box, then press **Execute**.
 - **Stop:** click the terminal and press **Ctrl+C**.
 
@@ -81,7 +81,7 @@ for scripting or when you want to see exactly what the tool does.
 
 ### 3. Using the web page
 
-Start the tool (`python run.py`) and open **http://127.0.0.1:8000**.
+Start the tool (`python run.py`) and open **http://127.0.0.1:8003**.
 
 **Add links.** Paste them into the big box, one link per line (a full Douyin share text on a line works too), then press
 **Download** (or Ctrl+Enter). Blank lines and exact repeats are ignored. Very long lists are sent in batches automatically.
@@ -113,7 +113,8 @@ a download does delete its unfinished part.
 
 **Save folder.** Click *Saving to ...* at the top right to see or change where files go. It is remembered permanently (see section 4).
 
-**Cookies.** The label at the top tells you if your Douyin cookies file was found (see section 5).
+**Cookies.** The label at the top shows how fresh your Douyin cookies are. Press **Refresh** to renew them now, or **Sign in** to open a
+browser window if Douyin shows a check (details in section 5).
 
 If a red *"Can't reach the downloader"* message appears, the terminal running `python run.py` was closed. Start it again.
 
@@ -140,7 +141,39 @@ If you get *"The DOWNLOAD_DIR environment variable is set..."*, a leftover termi
 Close the terminal and open a new one (or run `Remove-Item Env:DOWNLOAD_DIR` in PowerShell / `unset DOWNLOAD_DIR`
 on Mac/Linux), then restart the tool. More detail in [Choosing where files are saved](#choosing-where-files-are-saved).
 
-### 5. Add your Douyin cookies (usually required)
+### 5. Douyin cookies: automatic refresh (with a manual backup)
+
+Douyin often refuses requests that don't carry recent browser cookies. The tool can fetch them **by itself**, so you don't
+export a file by hand every time you come back to it.
+
+**One-time setup:** run `pip install -r requirements.txt` again (it now includes Playwright). If you have **Google Chrome** installed,
+that's all: the tool drives your own Chrome using its **own separate profile** (kept in `cookies/browser-profile`), so your everyday
+Chrome profile and logins are never touched. No Chrome? Run `playwright install chromium` once (about 150 MB).
+
+**After that it is automatic:**
+- When you add a Douyin link and the cookies are missing or **older than 12 hours**, the tool refreshes them first. It takes about
+  15 seconds, and a batch of links shares one refresh.
+- If a link still fails with a cookie-style error, the tool refreshes once and **retries that link automatically**. It never
+  does this more than once every 10 minutes, so it can't loop.
+
+**The cookie label and buttons (top of the web page):**
+
+| What you see | What it means |
+|---|---|
+| Green label, "Douyin cookies are fresh" or "...: 3h old" | The cookies are recent. Nothing to do. |
+| Amber label, "No Douyin cookies yet" or "...are 20h old" | They will be refreshed automatically the next time you add a Douyin link. |
+| **Refresh** button | Fetches fresh cookies **right now** in a hidden browser (about 15 seconds). Use it if you want to refresh before adding links, or after a link failed with a cookie error. A message appears when it's done. |
+| **Sign in** button | Opens a **visible** Chrome window on douyin.com. Use it when Douyin shows a slider or captcha to the hidden browser, or when **Refresh** keeps failing. Solve the check (and sign in if you like), then **close the window**. The cookies are saved when you close it, and that profile remembers you next time. The window closes by itself after 5 minutes. |
+
+The two buttons only appear when Playwright is installed. If you hover over an amber label after a failed refresh, the reason is shown.
+
+**Honest limits:** Douyin doesn't publish how long its cookies last, so 12 hours is a cautious guess you can change
+(`COOKIE_MAX_AGE_HOURS`). Douyin may sometimes challenge the hidden browser; **Sign in** is the way past that. If a refresh fails,
+your existing cookies file is left untouched. To turn the automatic behaviour off, set `COOKIES_AUTO_REFRESH=0`.
+
+#### Manual method (backup)
+
+If you'd rather not use Playwright, or it can't run, export the cookies by hand instead:
 
 Douyin often refuses requests that don't look like they come from a real browser. Giving the tool a cookie file fixes this.
 You do **not** need to be logged in; the browser just needs to have visited Douyin recently.
@@ -259,7 +292,7 @@ Other jobs keep downloading while one waits for your decision.
 
 | What you see | Likely cause and fix |
 |---|---|
-| `Fresh cookies (not necessarily logged in) are needed` | Add or refresh `cookies/douyin.txt` (section 5) and run `pip install -U yt-dlp`. |
+| `Fresh cookies (not necessarily logged in) are needed` | Press **Refresh** next to the cookie label at the top of the page (section 5). Without Playwright, export a fresh `cookies/douyin.txt` by hand instead, and run `pip install -U yt-dlp`. |
 | `Video not found in share page data` | Douyin showed a placeholder page. Refresh your cookies. If the video was deleted or private, it can't be downloaded. |
 | `No Douyin link found` | The pasted text had no Douyin link. Copy it again from the app. |
 | `This is an image post` | Image and live-photo posts are not supported yet (step 6). |
@@ -284,7 +317,7 @@ and the tool remembers it forever, with no flags to type on each start.
 
 **Set it (first time, or whenever you want to change it):**
 
-1. Start the app (`python run.py`) and open **http://127.0.0.1:8000/docs**.
+1. Start the app (`python run.py`) and open **http://127.0.0.1:8003/docs**.
 2. Expand `PUT /api/settings` → *Try it out*.
 3. Enter a **full path** and click *Execute*:
    ```json
@@ -340,13 +373,19 @@ Environment variables (all optional):
 | `DOWNLOAD_DIR` | *(unset)* | overrides the saved download folder (see above) |
 | `DOUYIN_COOKIES` | `./cookies/douyin.txt` | cookies file path |
 | `HOST` | `127.0.0.1` | interface to listen on |
-| `PORT` | `8000` | port |
+| `PORT` | `8003` | port |
 | `LARGE_FILE_MB` | `500` | files at or above this size (or of unknown size) use the large lane |
 | `MAX_SMALL_CONCURRENT` | `4` | simultaneous downloads in the small lane |
 | `MAX_LARGE_CONCURRENT` | `1` | simultaneous downloads in the large lane |
 | `MAX_RESOLVE_CONCURRENT` | `3` | links looked up at the same time |
 | `MAX_BULK_LINKS` | `100` | most links accepted in one bulk request |
 | `HISTORY_FILE` | `./history.json` | where remembered downloads are stored (for duplicate warnings) |
+| `COOKIES_AUTO_REFRESH` | `1` | set to `0` to turn automatic Douyin cookie refresh off |
+| `COOKIE_MAX_AGE_HOURS` | `12` | cookies older than this are refreshed before the next Douyin lookup |
+| `COOKIE_RETRY_MINUTES` | `10` | minimum gap between automatic refresh attempts |
+| `COOKIE_SETTLE_SECONDS` | `8` | how long the hidden browser stays on douyin.com |
+| `COOKIE_SIGNIN_SECONDS` | `300` | longest the *Sign in* window may stay open |
+| `COOKIE_PROFILE_DIR` | `./cookies/browser-profile` | the separate browser profile used for refreshing |
 
 ## ⚠️ Security: there is no login
 

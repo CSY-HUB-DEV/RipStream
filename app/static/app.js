@@ -281,6 +281,48 @@ async function refresh() {
   }
 }
 
+function showCookies(c) {
+  const chip = $('#cookies');
+  let text, kind, title = '';
+  if (!c.found) {
+    text = 'No Douyin cookies yet'; kind = 'warn';
+    title = c.auto_refresh && c.browser_support
+      ? 'They are fetched automatically when you add a Douyin link, or press Refresh.'
+      : 'Many Douyin links need cookies. See the README.';
+  } else if (c.stale) {
+    text = `Douyin cookies are ${Math.round(c.age_hours)}h old`; kind = 'warn';
+    title = c.auto_refresh && c.browser_support ? 'They are refreshed automatically when you add a Douyin link.' : '';
+  } else {
+    text = c.age_hours < 1 ? 'Douyin cookies are fresh' : `Douyin cookies: ${Math.round(c.age_hours)}h old`; kind = 'ok';
+  }
+  if (c.last_error) { kind = 'warn'; title = c.last_error; }
+  chip.hidden = false;
+  chip.className = `chip ${kind}`;
+  chip.textContent = text;
+  chip.title = title;
+  for (const id of ['#cookieRefresh', '#cookieSignin']) $(id).hidden = !c.browser_support;
+  if (!c.browser_support) chip.title = 'Automatic refresh needs Playwright: run pip install playwright';
+}
+
+async function refreshCookies(visible) {
+  const buttons = [$('#cookieRefresh'), $('#cookieSignin')];
+  buttons.forEach((b) => { b.disabled = true; });
+  toast(visible
+    ? 'A browser window opened. Sign in or solve any check, then close the window.'
+    : 'Refreshing Douyin cookies. This takes about 15 seconds.');
+  try {
+    const r = await api(`/api/cookies/refresh?visible=${visible}`, { method: 'POST' });
+    toast(`Douyin cookies refreshed (${r.cookie_count} saved).`);
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    buttons.forEach((b) => { b.disabled = false; });
+    loadMeta();
+  }
+}
+$('#cookieRefresh').addEventListener('click', () => refreshCookies(false));
+$('#cookieSignin').addEventListener('click', () => refreshCookies(true));
+
 let maxBulk = 100;
 async function loadMeta() {
   try {
@@ -288,11 +330,7 @@ async function loadMeta() {
     maxBulk = h.max_bulk_links || maxBulk;
     $('#folderText').textContent = shorten(h.download_dir, 46);
     $('#folderText').title = h.download_dir;
-    const c = $('#cookies');
-    c.hidden = false;
-    c.className = `chip ${h.douyin_cookies_found ? 'ok' : 'warn'}`;
-    c.textContent = h.douyin_cookies_found ? 'Douyin cookies found' : 'No Douyin cookies yet';
-    c.title = h.douyin_cookies_found ? '' : 'Many Douyin links need cookies. See "Add your Douyin cookies" in the README.';
+    showCookies(await api('/api/cookies'));
   } catch (_) { /* the offline notice is handled by refresh() */ }
 }
 

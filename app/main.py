@@ -8,6 +8,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import config, settings
+from .cookies import CookieRefreshError
 from .manager import JobManager
 from .models import BulkRequest, Job, JobRequest, SettingsUpdate
 
@@ -73,6 +74,23 @@ async def create_jobs_bulk(req: BulkRequest):
     if not jobs:
         raise HTTPException(400, "No links found in the request.")
     return jobs
+
+
+@app.get("/api/cookies")
+async def cookie_status():
+    """How fresh the Douyin cookies are, and whether automatic refresh is available."""
+    return _mgr(app).cookies.status()
+
+
+@app.post("/api/cookies/refresh")
+async def refresh_cookies(visible: bool = False):
+    """Fetch fresh Douyin cookies with a real browser. visible=true opens a window so you can
+    solve a check or sign in; close the window when done."""
+    try:
+        count = await _mgr(app).cookies.refresh(visible=visible)
+    except CookieRefreshError as e:
+        raise HTTPException(500, str(e))
+    return {**_mgr(app).cookies.status(), "cookie_count": count}
 
 
 @app.get("/api/queue")

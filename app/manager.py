@@ -32,6 +32,7 @@ import httpx
 
 from . import config, history, settings
 from .downloader import download_file, probe_size, safe_filename, unique_path
+from .cookies import CookieManager
 from .errors import ExtractionError
 from .extractors import douyin
 from .models import Job, JobStatus, MediaInfo
@@ -53,6 +54,12 @@ def choose_lane(size: int | None) -> str:
     return "large"
 
 
+def looks_like_cookie_problem(error: Exception) -> bool:
+    """Douyin's usual way of saying 'your cookies are missing or stale'."""
+    text = str(error).lower()
+    return any(word in text for word in ("cookie", "share page", "403", "captcha"))
+
+
 class JobManager:
     def __init__(self) -> None:
         self.jobs: Dict[str, Job] = {}
@@ -67,6 +74,7 @@ class JobManager:
         self._reserved: Set[str] = set()          # file names being written right now
         self._tasks: Set[asyncio.Task] = set()    # keep references so tasks aren't garbage-collected
         self._resolve_sem = asyncio.Semaphore(config.MAX_RESOLVE_CONCURRENT)
+        self.cookies = CookieManager()
         self._lane_sem = {
             "small": asyncio.Semaphore(config.MAX_SMALL_CONCURRENT),
             "large": asyncio.Semaphore(config.MAX_LARGE_CONCURRENT),
@@ -266,6 +274,18 @@ class JobManager:
                 return other.path or "an earlier link in this list"
         return None
 
+    async def _extract(self, text: str) -> MediaInfo:
+        """Look up a link. Keeps Douyin cookies fresh: before the lookup if they are old, and once
+        more (with one retry) if the lookup fails the way stale cookies usually fail."""
+        await self.cookies.ensure_fresh()
+        generation = self.cookies.generation
+        try:
+            return await douyin.extract(text, config.DOUYIN_COOKIES)
+        except ExtractionError as e:
+            if looks_like_cookie_problem(e) and await self.cookies.refresh_after_failure(generation):
+                return await douyin.extract(text, config.DOUYIN_COOKIES)
+            raise
+
     async def _run(self, job: Job, previous: Optional[asyncio.Task] = None) -> None:
         reserved_name = None
         try:
@@ -275,7 +295,7 @@ class JobManager:
             # 1) look up the link and the file size (limited parallelism)
             async with self._resolve_sem:
                 job.status = S.RESOLVING
-                media = await douyin.extract(job.input, config.DOUYIN_COOKIES)
+                media = await self._extract(job.input)
                 size = await probe_size(self._client, media.url, media.headers)
             self._media[job.id] = media
             job.platform, job.title, job.author = media.platform, media.title, media.author

@@ -209,7 +209,12 @@ async def _via_share_page(client: httpx.AsyncClient, aweme_id: str) -> MediaInfo
         r = await client.get(page, headers={"User-Agent": MOBILE_UA}, follow_redirects=True)
     except httpx.HTTPError as e:
         raise ExtractionError(f"Share page request failed: {e}") from e
-    item = parse_share_html(r.text)
+    try:
+        item = parse_share_html(r.text)
+    except ExtractionError as e:
+        raise ExtractionError(
+            f"{e} [share page: HTTP {r.status_code}, {len(r.text)} bytes, host {r.url.host}]"
+        ) from e
 
     if item.get("images"):
         raise ExtractionError(
@@ -269,7 +274,8 @@ async def extract(text: str, cookies_path: Path) -> MediaInfo:
             if "image post" in str(first_error):
                 raise
             try:
-                return await asyncio.to_thread(_ytdlp_sync, url, cookies_path)
+                canonical = f"https://www.douyin.com/video/{aweme_id}"
+                return await asyncio.to_thread(_ytdlp_sync, canonical, cookies_path)
             except Exception as second_error:
                 raise ExtractionError(
                     f"Share-page method failed ({first_error}). "
