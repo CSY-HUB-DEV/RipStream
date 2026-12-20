@@ -1,33 +1,32 @@
-"""Automatic Douyin cookies.
+"""Browser-made cookies for Douyin and Xiaohongshu.
 
-Douyin refuses many requests that don't carry recent browser cookies. Instead of
+Some sites refuse requests that don't carry cookies from a real browser. Instead of
 exporting cookies.txt by hand, this module opens a real browser (your installed
-Google Chrome, with its OWN separate profile, never your everyday one), visits
-douyin.com, and saves the cookies in the same cookies.txt format the rest of the
-app already reads.
+Google Chrome, with its OWN separate profile per site, never your everyday one),
+visits the site, and saves the cookies in the same cookies.txt format the rest of
+the app already reads.
 
-When it runs:
-  * before looking up a link, if the cookies are missing or older than
-    COOKIE_MAX_AGE_HOURS;
-  * once, automatically, when a link fails with a cookie-style error, followed by one retry;
-  * on demand, from the buttons on the web page (headless "Refresh", or a visible
-    "Sign in" window for solving a slider/captcha).
+  * Douyin: guest cookies are enough. They are refreshed automatically when missing
+    or old, and once more when a link fails the way stale cookies fail.
+  * Xiaohongshu / RedNote: the site wants you logged in. Press "Sign in to Xiaohongshu"
+    once, log in in the window, and close it. The window's profile remembers the login,
+    so a later headless refresh can renew the cookies file without asking again.
 
-Needs Playwright (`pip install playwright`). If it is missing, everything keeps
-working with a hand-exported cookies/douyin.txt.
+Needs Playwright (`pip install playwright`). Without it, everything keeps working with
+hand-exported cookie files.
 """
 from __future__ import annotations
 
 import asyncio
 import time
 from pathlib import Path
-from typing import Optional
+from typing import Dict, Optional
 
 from . import config
 
 
 class CookieRefreshError(Exception):
-    """The browser could not produce fresh cookies."""
+    """The browser could not produce cookies."""
 
 
 def playwright_available() -> bool:
@@ -65,16 +64,19 @@ def write_netscape(cookies: list, path: Path) -> int:
     return count
 
 
-def _refresh_sync(visible: bool, settle_seconds: float, signin_seconds: int) -> list:
-    """Run a real browser and return its cookies. Runs in a worker thread."""
+def _refresh_sync(visible: bool, settle_seconds: float, signin_seconds: int, platform: str = "douyin") -> list:
+    """Run a real browser on the platform's site and return its cookies. Runs in a worker thread."""
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as e:
         raise CookieRefreshError(
-            "Automatic cookie refresh needs Playwright. Run: pip install playwright"
+            "Signing in and refreshing cookies need Playwright. Run: pip install playwright"
         ) from e
 
-    profile = config.COOKIE_PROFILE_DIR
+    site_url = config.COOKIE_SITE_URLS.get(platform)
+    if not site_url:
+        raise CookieRefreshError(f"Browser sign-in is not set up for {platform}.")
+    profile = config.profile_dir(platform)
     profile.mkdir(parents=True, exist_ok=True)
     options = dict(
         user_data_dir=str(profile),
@@ -102,7 +104,7 @@ def _refresh_sync(visible: bool, settle_seconds: float, signin_seconds: int) -> 
         cookies: list = []
         try:
             page = context.pages[0] if context.pages else context.new_page()
-            page.goto("https://www.douyin.com/", wait_until="domcontentloaded", timeout=45_000)
+            page.goto(site_url, wait_until="domcontentloaded", timeout=45_000)
             if not visible:
                 page.wait_for_timeout(int(settle_seconds * 1000))
                 cookies = context.cookies()
@@ -128,94 +130,114 @@ def _refresh_sync(visible: bool, settle_seconds: float, signin_seconds: int) -> 
         return cookies
 
 
+class _Site:
+    """Bookkeeping for one platform."""
+
+    def __init__(self) -> None:
+        self.lock = asyncio.Lock()
+        self.generation = 0            # goes up by one every time fresh cookies are saved
+        self.last_attempt = 0.0
+        self.last_count = 0
+        self.last_error: Optional[str] = None
+
+
 class CookieManager:
     def __init__(self) -> None:
-        self._lock = asyncio.Lock()
-        self._generation = 0            # goes up by one every time fresh cookies are saved
-        self._last_attempt = 0.0
-        self._last_count = 0
-        self.last_error: Optional[str] = None
+        self._sites: Dict[str, _Site] = {}
+
+    def _site(self, platform: str) -> _Site:
+        return self._sites.setdefault(platform, _Site())
 
     @property
     def generation(self) -> int:
-        return self._generation
+        """Douyin's generation (kept for the Douyin code path)."""
+        return self._site("douyin").generation
+
+    def generation_of(self, platform: str) -> int:
+        return self._site(platform).generation
 
     # ---------------------------------------------------------------- status
     @staticmethod
-    def age_hours() -> Optional[float]:
+    def age_hours(platform: str = "douyin") -> Optional[float]:
         try:
-            return (time.time() - config.DOUYIN_COOKIES.stat().st_mtime) / 3600
+            return (time.time() - config.cookie_file(platform).stat().st_mtime) / 3600
         except OSError:
             return None
 
-    def status(self) -> dict:
-        age = self.age_hours()
+    def status(self, platform: str = "douyin") -> dict:
+        age = self.age_hours(platform)
         return {
+            "platform": platform,
             "found": age is not None,
             "age_hours": None if age is None else round(age, 1),
             "stale": age is None or age > config.COOKIE_MAX_AGE_HOURS,
             "auto_refresh": bool(config.COOKIES_AUTO_REFRESH),
             "browser_support": playwright_available(),
-            "last_error": self.last_error,
+            "last_error": self._site(platform).last_error,
         }
 
-    def _can_auto(self) -> bool:
+    @staticmethod
+    def _can_auto() -> bool:
         return bool(config.COOKIES_AUTO_REFRESH) and playwright_available()
 
-    def _cooling_down(self) -> bool:
-        return time.time() - self._last_attempt < config.COOKIE_RETRY_MINUTES * 60
+    @staticmethod
+    def _cooling_down(site: _Site) -> bool:
+        return time.time() - site.last_attempt < config.COOKIE_RETRY_MINUTES * 60
 
     # ---------------------------------------------------------------- refreshing
-    async def refresh(self, visible: bool = False) -> int:
-        """Get fresh cookies from a real browser and save them. Returns how many were saved."""
-        seen = self._generation
-        async with self._lock:
-            if self._generation != seen and not visible:
-                return self._last_count             # someone else just refreshed while we waited
-            self._last_attempt = time.time()
+    async def refresh(self, visible: bool = False, platform: str = "douyin") -> int:
+        """Get cookies from a real browser and save them. Returns how many were saved."""
+        site = self._site(platform)
+        seen = site.generation
+        async with site.lock:
+            if site.generation != seen and not visible:
+                return site.last_count              # someone else just refreshed while we waited
+            site.last_attempt = time.time()
             try:
                 cookies = await asyncio.to_thread(
-                    _refresh_sync, visible, config.COOKIE_SETTLE_SECONDS, config.COOKIE_SIGNIN_SECONDS
+                    _refresh_sync, visible, config.COOKIE_SETTLE_SECONDS, config.COOKIE_SIGNIN_SECONDS, platform
                 )
                 if not cookies:
                     raise CookieRefreshError("The browser returned no cookies.")
-                count = write_netscape(cookies, config.DOUYIN_COOKIES)
+                count = write_netscape(cookies, config.cookie_file(platform))
             except CookieRefreshError as e:
-                self.last_error = str(e)
+                site.last_error = str(e)
                 raise
             except Exception as e:
-                self.last_error = f"Cookie refresh failed: {e}"
-                raise CookieRefreshError(self.last_error) from e
-            self.last_error = None
-            self._last_count = count
-            self._generation += 1
+                site.last_error = f"Cookie refresh failed: {e}"
+                raise CookieRefreshError(site.last_error) from e
+            site.last_error = None
+            site.last_count = count
+            site.generation += 1
             return count
 
-    async def ensure_fresh(self) -> None:
+    async def ensure_fresh(self, platform: str = "douyin") -> None:
         """Call before looking up a link: refresh first if the cookies are missing or old."""
-        if self._lock.locked():                     # a refresh is already running: just wait for it
-            async with self._lock:
+        site = self._site(platform)
+        if site.lock.locked():                      # a refresh is already running: just wait for it
+            async with site.lock:
                 return
-        if not self._can_auto() or not self.status()["stale"] or self._cooling_down():
+        if not self._can_auto() or not self.status(platform)["stale"] or self._cooling_down(site):
             return
         try:
-            await self.refresh()
+            await self.refresh(platform=platform)
         except CookieRefreshError:
             pass                                    # keep going with whatever cookies exist
 
-    async def refresh_after_failure(self, seen_generation: int) -> bool:
+    async def refresh_after_failure(self, seen_generation: int, platform: str = "douyin") -> bool:
         """After a cookie-style failure: True if fresh cookies are now in place, so retrying makes sense."""
         if not self._can_auto():
             return False
-        if self._lock.locked():
-            async with self._lock:
+        site = self._site(platform)
+        if site.lock.locked():
+            async with site.lock:
                 pass
-        if self._generation != seen_generation:
+        if site.generation != seen_generation:
             return True                             # cookies were refreshed after this attempt began
-        if self._cooling_down():
+        if self._cooling_down(site):
             return False                            # we refreshed very recently; don't loop
         try:
-            await self.refresh()
+            await self.refresh(platform=platform)
             return True
         except CookieRefreshError:
             return False

@@ -171,8 +171,9 @@ async def extract(url: str, cookies_path: Path) -> MediaInfo:
                 if cookies_path.exists() else "No cookies file was found."
             raise LoginRequired(
                 f"{final.hostname} asked for a login before showing this note. {have} "
-                f"Log in at {final.hostname} in your browser, export your cookies while on that site, and save them as "
-                f"cookies/xiaohongshu.txt (see the README), then press Retry."
+                f"Press 'Sign in to Xiaohongshu' at the top of the page, log in once in the window that opens, "
+                f"close it, then press Retry. (Or export your cookies while logged in at {final.hostname} and save "
+                f"them as cookies/xiaohongshu.txt, see the README.)"
             )
         try:
             state = parse_initial_state(response.text)

@@ -26,7 +26,7 @@ def fake_browser(monkeypatch, tmp_path):
     monkeypatch.setattr(cookies, "playwright_available", lambda: True)
     calls = {"n": 0}
 
-    def fake_sync(visible, settle, signin):
+    def fake_sync(visible, settle, signin, platform="douyin"):
         calls["n"] += 1
         return SAMPLE
 
@@ -103,7 +103,7 @@ def test_a_failed_refresh_keeps_the_old_file(fake_browser, monkeypatch):
     old = time.time() - 20 * 3600
     os.utime(config.DOUYIN_COOKIES, (old, old))
 
-    def broken(visible, settle, signin):
+    def broken(visible, settle, signin, platform="douyin"):
         raise cookies.CookieRefreshError("Could not start a browser")
 
     monkeypatch.setattr(cookies, "_refresh_sync", broken)
@@ -154,3 +154,73 @@ def test_manager_refreshes_cookies_then_retries_the_link(fake_browser, monkeypat
     assert job.status == S.DONE
     assert attempts["n"] == 2                  # failed once, retried once with fresh cookies
     assert fake_browser["n"] == 1
+
+
+def test_xiaohongshu_cookies_are_kept_separately(fake_browser, monkeypatch, tmp_path):
+    monkeypatch.setenv("XIAOHONGSHU_COOKIES", str(tmp_path / "xhs.txt"))
+
+    async def go():
+        cm = cookies.CookieManager()
+        await cm.refresh(visible=True, platform="xiaohongshu")
+        return cm
+
+    cm = asyncio.run(go())
+    assert (tmp_path / "xhs.txt").exists() and not config.DOUYIN_COOKIES.exists()
+    assert cm.generation == 0 and cm.generation_of("xiaohongshu") == 1      # Douyin untouched
+    assert cm.status("xiaohongshu")["found"] is True and cm.status("douyin")["found"] is False
+
+
+def test_each_site_has_its_own_browser_profile(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "COOKIE_PROFILE_DIR", tmp_path / "browser-profile")
+    assert config.profile_dir("douyin") == tmp_path / "browser-profile"
+    assert config.profile_dir("xiaohongshu") == tmp_path / "browser-profile-xiaohongshu"
+
+
+def test_manager_renews_xiaohongshu_login_from_the_saved_profile(fake_browser, monkeypatch, tmp_path):
+    from app.extractors.xiaohongshu import LoginRequired
+
+    monkeypatch.setenv("DOWNLOAD_DIR", str(tmp_path))
+    monkeypatch.setenv("XIAOHONGSHU_COOKIES", str(tmp_path / "xhs.txt"))
+    attempts = {"n": 0}
+
+    async def fake_other(platform, url):
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            raise LoginRequired("asked for a login")
+        return MediaInfo("xiaohongshu", "n1", "t", "a", url, True, {})
+
+    async def fake_probe(client, url, headers):
+        return 10
+
+    async def fake_download(client, url, dest, headers, on_progress=None):
+        dest.write_bytes(b"x")
+        return dest
+
+    monkeypatch.setattr(manager.extractors, "extract_other", fake_other)
+    monkeypatch.setattr(manager, "probe_size", fake_probe)
+    monkeypatch.setattr(manager, "download_file", fake_download)
+
+    async def go():
+        mgr = manager.JobManager()
+        job = mgr.submit("http://xhslink.com/a/AbC123")
+        for _ in range(300):
+            if job.status in (S.DONE, S.FAILED):
+                break
+            await asyncio.sleep(0.01)
+        await mgr.close()
+        return job
+
+    job = asyncio.run(go())
+    assert job.status == S.DONE
+    assert attempts["n"] == 2                 # login wall once, then success with renewed cookies
+    assert fake_browser["n"] == 1
+
+
+def test_cookie_api_knows_the_sites(fake_browser):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    with TestClient(app) as c:
+        assert c.get("/api/cookies?platform=nope").status_code == 400
+        assert c.get("/api/cookies?platform=xiaohongshu").json()["platform"] == "xiaohongshu"
+        assert c.get("/api/cookies").json()["platform"] == "douyin"

@@ -80,21 +80,28 @@ async def create_jobs_bulk(req: BulkRequest):
     return jobs
 
 
+def _cookie_platform(platform: str) -> str:
+    if platform not in config.COOKIE_SITE_URLS:
+        raise HTTPException(400, "Browser sign-in is available for: " + ", ".join(config.COOKIE_SITE_URLS) + ".")
+    return platform
+
+
 @app.get("/api/cookies")
-async def cookie_status():
-    """How fresh the Douyin cookies are, and whether automatic refresh is available."""
-    return _mgr(app).cookies.status()
+async def cookie_status(platform: str = "douyin"):
+    """How fresh the saved cookies are, and whether browser refresh / sign-in is available."""
+    return _mgr(app).cookies.status(_cookie_platform(platform))
 
 
 @app.post("/api/cookies/refresh")
-async def refresh_cookies(visible: bool = False):
-    """Fetch fresh Douyin cookies with a real browser. visible=true opens a window so you can
-    solve a check or sign in; close the window when done."""
+async def refresh_cookies(visible: bool = False, platform: str = "douyin"):
+    """Get cookies with a real browser. visible=true opens a window so you can log in or solve a
+    check; close the window when done."""
+    platform = _cookie_platform(platform)
     try:
-        count = await _mgr(app).cookies.refresh(visible=visible)
+        count = await _mgr(app).cookies.refresh(visible=visible, platform=platform)
     except CookieRefreshError as e:
         raise HTTPException(500, str(e))
-    return {**_mgr(app).cookies.status(), "cookie_count": count}
+    return {**_mgr(app).cookies.status(platform), "cookie_count": count}
 
 
 @app.get("/api/queue")

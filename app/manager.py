@@ -38,6 +38,7 @@ from .cookies import CookieManager
 from .errors import ExtractionError
 from . import extractors
 from .extractors import douyin
+from .extractors.xiaohongshu import LoginRequired
 from .ytdlp_download import download_with_ytdlp
 from .models import Job, JobStatus, MediaInfo
 
@@ -293,13 +294,24 @@ class JobManager:
                 return other.path or "an earlier link in this list"
         return None
 
+    async def _extract_other(self, platform: str, url: str) -> MediaInfo:
+        """Look up a non-Douyin link. If the site wants a login and you signed in through the browser
+        window earlier, renew the cookies from that saved login once and try again."""
+        generation = self.cookies.generation_of(platform)
+        try:
+            return await extractors.extract_other(platform, url)
+        except LoginRequired:
+            if platform in config.COOKIE_SITE_URLS and await self.cookies.refresh_after_failure(generation, platform):
+                return await extractors.extract_other(platform, url)
+            raise
+
     async def _extract(self, text: str) -> MediaInfo:
         """Look up a link. Links from other platforms go to their own extractor. For Douyin, keeps the
         cookies fresh: before the lookup if they are old, and once more (with one retry) if the lookup
         fails the way stale cookies usually fail."""
         found = extractors.detect(text)
         if found and found[0] != "douyin":
-            return await extractors.extract_other(found[0], found[1])
+            return await self._extract_other(found[0], found[1])
         # Douyin links, and anything unrecognised (Douyin's error message lists what is supported)
         await self.cookies.ensure_fresh()
         generation = self.cookies.generation

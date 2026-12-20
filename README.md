@@ -163,7 +163,7 @@ Chrome profile and logins are never touched. No Chrome? Run `playwright install 
 | Green label, "Douyin cookies are fresh" or "...: 3h old" | The cookies are recent. Nothing to do. |
 | Amber label, "No Douyin cookies yet" or "...are 20h old" | They will be refreshed automatically the next time you add a Douyin link. |
 | **Refresh** button | Fetches fresh cookies **right now** in a hidden browser (about 15 seconds). Use it if you want to refresh before adding links, or after a link failed with a cookie error. A message appears when it's done. |
-| **Sign in** button | Opens a **visible** Chrome window on douyin.com. Use it when Douyin shows a slider or captcha to the hidden browser, or when **Refresh** keeps failing. Solve the check (and sign in if you like), then **close the window**. The cookies are saved when you close it, and that profile remembers you next time. The window closes by itself after 5 minutes. |
+| **Sign in** button | Opens a **visible** Chrome window on douyin.com. Use it when Douyin shows a slider or captcha to the hidden browser, or when **Refresh** keeps failing. Solve the check (and sign in if you like), then **close the window**. The cookies are saved when you close it, and that profile remembers you next time. The window closes by itself after 10 minutes. |
 
 The two buttons only appear when Playwright is installed. If you hover over an amber label after a failed refresh, the reason is shown.
 
@@ -196,13 +196,23 @@ Everything else works as before: queue lanes, pause, resume, cancel, retry, dupl
 
 | Platform | How it is read | Optional cookies file | Good to know |
 |---|---|---|---|
-| Xiaohongshu | the tool reads the note page itself (yt-dlp as a backup) | `cookies/xiaohongshu.txt` (use this exact name for rednote.com links too) | gives the **original video without watermark**. The site usually **asks you to log in** (links often open on `rednote.com`), so you will normally need cookies from a logged-in session: export them while on the same site your link opens on. Share links carry a token that can expire. Image notes come in step 6. |
+| Xiaohongshu | the tool reads the note page itself (yt-dlp as a backup) | `cookies/xiaohongshu.txt` (use this exact name for rednote.com links too) | gives the **original video without watermark**. The site usually **asks you to log in** (links often open on `rednote.com`), so press **Sign in to Xiaohongshu** at the top of the page once (see below). Share links carry a token that can expire. Image notes come in step 6. |
 | Weibo | yt-dlp | `cookies/weibo.txt` | many videos only play for logged-in visitors, so add cookies if a link fails. Mobile `m.weibo.cn` links are converted on a best-effort basis. |
 | X | yt-dlp | `cookies/x.txt` | public posts usually work. Protected or age-restricted posts need cookies. A post with several videos gives you the first one. |
 | Bilibili | yt-dlp | `cookies/bilibili.txt` | needs **ffmpeg**. Logged-in cookies unlock the highest qualities. Several parts of one video are separate links (`?p=2`). |
 
-**Cookies for these platforms** are optional and manual. Export them exactly like the Douyin ones (section 5, manual method) while on
-that site, and save the file under the name in the table. Automatic refresh is for Douyin only. Never share a cookies file.
+**Signing in to Xiaohongshu (once).** Needs Playwright (section 5, one-time setup).
+1. At the top of the web page, press **Sign in to Xiaohongshu**. (The label next to it says "not signed in" until you do.)
+2. A Chrome window opens on rednote.com. Log in the way you normally do (QR code or phone number) and wait until you see the feed.
+3. **Close the window.** The cookies are saved, and the label turns green ("cookies saved").
+4. Press **Retry** on the link that failed.
+
+The login lives in its own separate profile (`cookies/browser-profile-xiaohongshu`), so your everyday Chrome is never touched. Later, if a link hits the
+login wall because the saved cookies expired, the tool renews them from that saved login once and retries by itself. If that doesn't work, press **Sign in** again.
+In mainland China, set `XIAOHONGSHU_SIGNIN_URL=https://www.xiaohongshu.com/`. Xiaohongshu may show a security check; solve it in the window.
+
+**Cookies for Weibo, X and Bilibili** are optional and manual. Export them exactly like the Douyin ones (section 5, manual method) while on
+that site, and save the file under the name in the table. Never share a cookies file.
 
 **ffmpeg** joins a video's picture and sound, which Bilibili (and some X videos) deliver separately. Install it once, then restart the terminal and the tool:
 - Windows: open PowerShell and run `winget install ffmpeg`
@@ -325,7 +335,7 @@ Other jobs keep downloading while one waits for your decision.
 | `Video not found in share page data` | Douyin showed a placeholder page. Refresh your cookies. If the video was deleted or private, it can't be downloaded. |
 | `No supported link found` | The pasted text had no link from a supported platform (Douyin, Xiaohongshu, Weibo, X, Bilibili). Copy the link again from the app. |
 | `ffmpeg is needed to join this video's picture and sound` | Install ffmpeg (section 6), restart the terminal and the tool, then press **Retry**. |
-| `...asked for a login before showing this note` | Log in to that site (for example rednote.com) in your browser, export your cookies while on it, save them as `cookies/xiaohongshu.txt` (section 6), then press **Retry**. If you already did, the cookies may have expired or come from a different site than the one your link opens on. |
+| `...asked for a login before showing this note` | Press **Sign in to Xiaohongshu** at the top of the page, log in once in the window, close it, then press **Retry** (section 6). Without Playwright, export your cookies by hand instead and save them as `cookies/xiaohongshu.txt`. |
 | `Xiaohongshu did not return the note` | The share link may have expired: copy a fresh one from the app. Otherwise add `cookies/xiaohongshu.txt` (section 6). |
 | `Try adding your cookies for this site` | Export cookies for that platform and save them as shown in section 6, then press **Retry**. |
 | `This is an image post` | Image and live-photo posts are not supported yet (step 6). |
@@ -418,7 +428,8 @@ Environment variables (all optional):
 | `COOKIE_MAX_AGE_HOURS` | `12` | cookies older than this are refreshed before the next Douyin lookup |
 | `COOKIE_RETRY_MINUTES` | `10` | minimum gap between automatic refresh attempts |
 | `COOKIE_SETTLE_SECONDS` | `8` | how long the hidden browser stays on douyin.com |
-| `COOKIE_SIGNIN_SECONDS` | `300` | longest the *Sign in* window may stay open |
+| `COOKIE_SIGNIN_SECONDS` | `600` | longest a *Sign in* window may stay open |
+| `XIAOHONGSHU_SIGNIN_URL` | `https://www.rednote.com/` | the site opened by *Sign in to Xiaohongshu* (use `https://www.xiaohongshu.com/` in mainland China) |
 | `COOKIE_PROFILE_DIR` | `./cookies/browser-profile` | the separate browser profile used for refreshing |
 
 ## ⚠️ Security: there is no login

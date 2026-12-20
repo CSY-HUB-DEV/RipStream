@@ -304,15 +304,34 @@ function showCookies(c) {
   if (!c.browser_support) chip.title = 'Automatic refresh needs Playwright: run pip install playwright';
 }
 
-async function refreshCookies(visible) {
-  const buttons = [$('#cookieRefresh'), $('#cookieSignin')];
+function showXhs(c) {
+  const chip = $('#xhsStatus');
+  chip.hidden = false;
+  if (c.found) {
+    const age = c.age_hours < 1 ? 'just now' : c.age_hours < 48 ? `${Math.round(c.age_hours)}h old` : `${Math.round(c.age_hours / 24)}d old`;
+    chip.className = 'chip ok';
+    chip.textContent = `Xiaohongshu cookies saved (${age})`;
+    chip.title = 'If a link still asks you to log in, press Sign in to Xiaohongshu again.';
+  } else {  
+    chip.className = 'chip warn';
+    chip.textContent = 'Xiaohongshu: not signed in';
+    chip.title = 'Xiaohongshu usually needs you to be logged in. Press Sign in to Xiaohongshu.';
+  }
+  if (c.last_error) { chip.className = 'chip warn'; chip.title = c.last_error; }
+  $('#xhsSignin').hidden = !c.browser_support;
+  if (!c.browser_support) chip.title = 'Signing in from the page needs Playwright: run pip install playwright';
+}
+
+async function refreshCookies(visible, platform = 'douyin') {
+  const buttons = [$('#cookieRefresh'), $('#cookieSignin'), $('#xhsSignin')];
   buttons.forEach((b) => { b.disabled = true; });
+  const name = platform === 'xiaohongshu' ? 'Xiaohongshu' : 'Douyin';
   toast(visible
-    ? 'A browser window opened. Sign in or solve any check, then close the window.'
-    : 'Refreshing Douyin cookies. This takes about 15 seconds.');
+    ? `A browser window opened. Log in to ${name} if asked (or solve any check), then close the window.`
+    : `Refreshing ${name} cookies. This takes about 15 seconds.`);
   try {
-    const r = await api(`/api/cookies/refresh?visible=${visible}`, { method: 'POST' });
-    toast(`Douyin cookies refreshed (${r.cookie_count} saved).`);
+    const r = await api(`/api/cookies/refresh?visible=${visible}&platform=${platform}`, { method: 'POST' });
+    toast(`${name} cookies saved (${r.cookie_count} cookies).`);
   } catch (err) {
     toast(err.message, true);
   } finally {
@@ -322,6 +341,7 @@ async function refreshCookies(visible) {
 }
 $('#cookieRefresh').addEventListener('click', () => refreshCookies(false));
 $('#cookieSignin').addEventListener('click', () => refreshCookies(true));
+$('#xhsSignin').addEventListener('click', () => refreshCookies(true, 'xiaohongshu'));
 
 let maxBulk = 100;
 async function loadMeta() {
@@ -332,6 +352,7 @@ async function loadMeta() {
     $('#folderText').title = h.download_dir;
     $('#ffmpeg').hidden = h.ffmpeg_found !== false;
     showCookies(await api('/api/cookies'));
+    showXhs(await api('/api/cookies?platform=xiaohongshu'));
   } catch (_) { /* the offline notice is handled by refresh() */ }
 }
 
