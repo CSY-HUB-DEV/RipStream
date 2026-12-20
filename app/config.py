@@ -40,3 +40,10 @@ COOKIE_RETRY_MINUTES = float(os.getenv("COOKIE_RETRY_MINUTES", "10"))    # minim
 COOKIE_SETTLE_SECONDS = float(os.getenv("COOKIE_SETTLE_SECONDS", "8"))   # how long the hidden browser waits on douyin.com
 COOKIE_SIGNIN_SECONDS = int(os.getenv("COOKIE_SIGNIN_SECONDS", "300"))   # longest the visible window may stay open
 COOKIE_PROFILE_DIR = Path(os.getenv("COOKIE_PROFILE_DIR", BASE_DIR / "cookies" / "browser-profile"))
+
+
+def cookie_file(platform: str) -> Path:
+    """Where this platform's optional cookies.txt lives (e.g. cookies/bilibili.txt)."""
+    if platform == "douyin":
+        return DOUYIN_COOKIES
+    return Path(os.getenv(f"{platform.upper()}_COOKIES", BASE_DIR / "cookies" / f"{platform}.txt"))

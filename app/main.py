@@ -1,3 +1,4 @@
+import shutil
 from contextlib import asynccontextmanager
 from typing import List
 
@@ -9,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import config, settings
 from .cookies import CookieRefreshError
+from .extractors import LABELS as PLATFORM_LABELS
 from .manager import JobManager
 from .models import BulkRequest, Job, JobRequest, SettingsUpdate
 
@@ -54,6 +56,8 @@ async def health():
         "download_dir": str(settings.get_download_dir().resolve()),
         "douyin_cookies_found": config.DOUYIN_COOKIES.exists(),
         "max_bulk_links": config.MAX_BULK_LINKS,
+        "platforms": list(PLATFORM_LABELS.values()),
+        "ffmpeg_found": shutil.which("ffmpeg") is not None,
     }
 
 

@@ -20,4 +20,4 @@ def test_bad_link_fails_cleanly():
                 break
             time.sleep(0.1)
         assert state["status"] == "failed"
-        assert "No Douyin link" in state["error"]
+        assert "No supported link" in state["error"]

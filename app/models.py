@@ -28,6 +28,11 @@ class MediaInfo:
     url: str                      # direct media URL
     watermark_free: bool          # False => only a watermarked file was found
     headers: dict = field(default_factory=dict)
+    kind: str = "direct"          # "direct": one file URL.  "ytdlp": yt-dlp downloads it (e.g. separate video + audio)
+    page_url: Optional[str] = None    # the page address yt-dlp is given when kind == "ytdlp"
+    ext: str = ".mp4"
+    cookies: Optional[str] = None     # cookies file used for the lookup (reused for the download)
+    size_hint: Optional[int] = None   # file size in bytes when the platform tells us up front
 
 
 class Job(BaseModel):

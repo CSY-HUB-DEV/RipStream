@@ -330,6 +330,7 @@ async function loadMeta() {
     maxBulk = h.max_bulk_links || maxBulk;
     $('#folderText').textContent = shorten(h.download_dir, 46);
     $('#folderText').title = h.download_dir;
+    $('#ffmpeg').hidden = h.ffmpeg_found !== false;
     showCookies(await api('/api/cookies'));
   } catch (_) { /* the offline notice is handled by refresh() */ }
 }

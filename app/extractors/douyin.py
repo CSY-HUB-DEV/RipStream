@@ -47,7 +47,10 @@ def extract_url(text: str) -> str:
         candidate = m.group(0).rstrip(".,;)】」）")
         if any(h in candidate for h in DOUYIN_HOSTS):
             return candidate
-    raise ExtractionError("No Douyin link found in the text you pasted.")
+    raise ExtractionError(
+        "No supported link found in the text you pasted. "
+        "Supported: Douyin, Xiaohongshu, Weibo, X and Bilibili."
+    )
 
 
 def id_from_url(url: str) -> Optional[str]:

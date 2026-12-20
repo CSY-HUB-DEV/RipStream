@@ -23,6 +23,8 @@ Life of a job:
 from __future__ import annotations
 
 import asyncio
+import glob
+import re
 import uuid
 from collections import Counter
 from pathlib import Path
@@ -34,7 +36,9 @@ from . import config, history, settings
 from .downloader import download_file, probe_size, safe_filename, unique_path
 from .cookies import CookieManager
 from .errors import ExtractionError
+from . import extractors
 from .extractors import douyin
+from .ytdlp_download import download_with_ytdlp
 from .models import Job, JobStatus, MediaInfo
 
 S = JobStatus
@@ -52,6 +56,21 @@ def choose_lane(size: int | None) -> str:
     if size is not None and size < config.LARGE_FILE_MB * 1024 * 1024:
         return "small"
     return "large"
+
+
+def leftover_files(final: Path) -> List[Path]:
+    """Unfinished pieces of a download: .part files and yt-dlp's separate video/audio files.
+    Never includes the finished file itself."""
+    found: List[Path] = []
+    try:
+        for f in final.parent.glob(glob.escape(final.with_suffix("").name) + ".*"):
+            name = f.name
+            if f != final and (name.endswith((".part", ".ytdl")) or ".part-" in name
+                               or re.search(r"\.f[\w-]+\.\w+$", name)):
+                found.append(f)
+    except OSError:
+        pass
+    return found
 
 
 def looks_like_cookie_problem(error: Exception) -> bool:
@@ -244,12 +263,12 @@ class JobManager:
         return Path(job.path + ".part") if job.path else None
 
     def _cleanup_part(self, job: Job) -> None:
-        part = self._part_of(job)
-        try:
-            if part and part.exists():
-                part.unlink()
-        except OSError:
-            pass  # best effort; a leftover .part is harmless
+        if job.path:
+            for piece in leftover_files(Path(job.path)):
+                try:
+                    piece.unlink()
+                except OSError:
+                    pass  # best effort; a leftover piece is harmless
         job.bytes_done = 0
 
     def _pick_destination(self, job: Job, media: MediaInfo, suffix: str) -> Path:
@@ -259,7 +278,7 @@ class JobManager:
             part = Path(job.path + ".part")
             if part.exists() and not previous.exists() and previous.name not in self._reserved:
                 return previous
-        name = safe_filename(media.title, media.media_id, suffix)
+        name = safe_filename(media.title, media.media_id, suffix, media.ext)
         return unique_path(settings.get_download_dir(), name, self._reserved)
 
     def _find_duplicate(self, job: Job, media: MediaInfo) -> Optional[str]:
@@ -275,8 +294,13 @@ class JobManager:
         return None
 
     async def _extract(self, text: str) -> MediaInfo:
-        """Look up a link. Keeps Douyin cookies fresh: before the lookup if they are old, and once
-        more (with one retry) if the lookup fails the way stale cookies usually fail."""
+        """Look up a link. Links from other platforms go to their own extractor. For Douyin, keeps the
+        cookies fresh: before the lookup if they are old, and once more (with one retry) if the lookup
+        fails the way stale cookies usually fail."""
+        found = extractors.detect(text)
+        if found and found[0] != "douyin":
+            return await extractors.extract_other(found[0], found[1])
+        # Douyin links, and anything unrecognised (Douyin's error message lists what is supported)
         await self.cookies.ensure_fresh()
         generation = self.cookies.generation
         try:
@@ -296,7 +320,7 @@ class JobManager:
             async with self._resolve_sem:
                 job.status = S.RESOLVING
                 media = await self._extract(job.input)
-                size = await probe_size(self._client, media.url, media.headers)
+                size = media.size_hint if media.kind == "ytdlp" else await probe_size(self._client, media.url, media.headers)
             self._media[job.id] = media
             job.platform, job.title, job.author = media.platform, media.title, media.author
             job.media_id = media.media_id
@@ -339,7 +363,12 @@ class JobManager:
                     if total:
                         job.bytes_total = total
 
-                await download_file(self._client, media.url, dest, media.headers, progress)
+                if media.kind == "ytdlp":
+                    finished = await download_with_ytdlp(media, dest, progress)
+                    if finished != dest:                 # yt-dlp may end up with another extension
+                        job.filename, job.path = finished.name, str(finished.resolve())
+                else:
+                    await download_file(self._client, media.url, dest, media.headers, progress)
             history.record(media.platform, media.media_id, media.title, job.path)
             job.status = S.DONE
         except asyncio.CancelledError:

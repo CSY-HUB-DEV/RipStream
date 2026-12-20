@@ -13,6 +13,7 @@
   <header class="top">
     <h1>Media Downloader</h1>
     <div class="meta">
+      <span id="ffmpeg" class="chip warn" hidden title="Bilibili videos (and some others) need ffmpeg to join picture and sound. See the README.">ffmpeg not found</span>
       <span id="cookies" class="chip" hidden></span>
       <button id="cookieRefresh" class="linkbtn" type="button" hidden title="Fetch fresh Douyin cookies now, in a hidden browser">Refresh</button>
       <button id="cookieSignin" class="linkbtn" type="button" hidden title="Open a browser window to solve a Douyin check or sign in">Sign in</button>
@@ -28,7 +29,7 @@
     <section class="paste">
       <label for="links">Paste links</label>
       <textarea id="links" rows="4" spellcheck="false"
-        placeholder="One link per line. A full Douyin share text works too."></textarea>
+        placeholder="One link per line. Douyin, Xiaohongshu, Weibo, X and Bilibili links can be mixed. Full share text works too."></textarea>
       <div class="paste-actions">
         <button id="addBtn" class="primary" type="button">Download</button>
         <span id="addMsg" role="status"></span>
