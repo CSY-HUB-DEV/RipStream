@@ -19,7 +19,8 @@ from urllib.parse import urlsplit
 import httpx
 
 from ..errors import ExtractionError
-from ..models import MediaInfo
+from ..gallery import find_clip_url, guess_image_ext
+from ..models import MediaInfo, MediaItem
 from . import ytdlp_sites
 from .common import DESKTOP_UA
 from .douyin import _first_working, load_cookies
@@ -156,6 +157,23 @@ def video_candidates(note: dict) -> List[str]:
     return urls
 
 
+def image_items(note: dict) -> List[MediaItem]:
+    """The files of a picture note. A live photo is saved as its video clip only."""
+    items: List[MediaItem] = []
+    for image in note.get("imageList") or []:
+        streams = video_candidates({"video": {"media": {"stream": image.get("stream") or {}}}}) if image.get("stream") else []
+        clip = streams[0] if streams else find_clip_url(image)
+        if clip:
+            items.append(MediaItem(clip.replace("http://", "https://"), ".mp4", "video"))
+            continue
+        link = (image.get("urlDefault") or image.get("url")
+                or next((i.get("url") for i in (image.get("infoList") or []) if i.get("url")), None))
+        if link:
+            link = link.replace("http://", "https://")
+            items.append(MediaItem(link, guess_image_ext(link), "image"))
+    return items
+
+
 async def extract(url: str, cookies_path: Path) -> MediaInfo:
     jar = load_cookies(cookies_path)
     page_headers = {"User-Agent": DESKTOP_UA, "Referer": "https://www.xiaohongshu.com/"}
@@ -181,17 +199,25 @@ async def extract(url: str, cookies_path: Path) -> MediaInfo:
             note = find_note(state, id_match.group(1) if id_match else None) or find_note(state)
             if not note:
                 raise ExtractionError("No note was found in the Xiaohongshu page.")
+            media_headers = {"User-Agent": DESKTOP_UA, "Referer": "https://www.xiaohongshu.com/"}
             if note.get("type") != "video" and not note.get("video"):
-                raise ExtractionError("This is an image post. Images are added in step 6 of the build.")
+                files = image_items(note)
+                if not files:
+                    raise ExtractionError("This note has no downloadable pictures or video.")
+                text = (note.get("desc") or "").strip()
+                return MediaInfo("xiaohongshu", str(note.get("noteId") or "unknown"),
+                                 (note.get("title") or text[:60] or "xiaohongshu").strip(),
+                                 (note.get("user") or {}).get("nickname") or "unknown",
+                                 files[0].url, True, media_headers,
+                                 kind="gallery", items=files, size_hint=len(files) * 4_000_000)
             candidates = video_candidates(note)
             if not candidates:
                 raise ExtractionError("The note has no video streams.")
-            media_headers = {"User-Agent": DESKTOP_UA, "Referer": "https://www.xiaohongshu.com/"}
             good = await _first_working(client, candidates, media_headers)
             if not good:
                 raise ExtractionError("Found the video but none of its download addresses responded.")
         except ExtractionError as first:
-            if "image post" in str(first) or isinstance(first, LoginRequired):
+            if isinstance(first, LoginRequired):
                 raise
             try:
                 return await ytdlp_sites.extract("xiaohongshu", final_url, cookies_path)

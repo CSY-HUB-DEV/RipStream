@@ -39,6 +39,7 @@ from .errors import ExtractionError
 from . import extractors
 from .extractors import douyin
 from .extractors.xiaohongshu import LoginRequired
+from .gallery import plan_names, sniff_extension
 from .ytdlp_download import download_with_ytdlp
 from .models import Job, JobStatus, MediaInfo
 
@@ -264,8 +265,9 @@ class JobManager:
         return Path(job.path + ".part") if job.path else None
 
     def _cleanup_part(self, job: Job) -> None:
-        if job.path:
-            for piece in leftover_files(Path(job.path)):
+        bases = [Path(f) for f in job.files] or ([Path(job.path)] if job.path else [])
+        for base in bases:                       # a gallery has several files; finished ones are kept
+            for piece in leftover_files(base):
                 try:
                     piece.unlink()
                 except OSError:
@@ -322,6 +324,48 @@ class JobManager:
                 return await douyin.extract(text, config.DOUYIN_COOKIES)
             raise
 
+    async def _download_gallery(self, job: Job, media: MediaInfo, suffix: str) -> None:
+        """Save every picture (and live-photo clip) of a post, one after another.
+        Files that are already finished are skipped, so pause, retry and resume continue where they stopped."""
+        if media.items and len(job.files) == len(media.items):
+            dests = [Path(f) for f in job.files]
+        else:
+            dests = plan_names(settings.get_download_dir(), media.title, media.media_id, suffix, media.items, self._reserved)
+        names = [d.name for d in dests]
+        self._reserved.update(names)
+        try:
+            job.files = [str(d.resolve()) for d in dests]
+            job.path, job.filename = job.files[0], dests[0].name
+            job.items_total = len(dests)
+            job.items_done = sum(1 for d in dests if d.exists())
+            finished_bytes = sum(d.stat().st_size for d in dests if d.exists())
+            job.bytes_done = finished_bytes
+            for i, item in enumerate(media.items):
+                dest = dests[i]
+                if dest.exists():
+                    continue                                   # finished earlier
+                headers = {**media.headers, **item.headers}
+
+                def progress(done: int, total, base=finished_bytes):
+                    job.bytes_done = base + done
+
+                await download_file(self._client, item.url, dest, headers, progress)
+                if item.kind == "image":                       # the address can lie about the type: look at the file
+                    real = sniff_extension(dest)
+                    if real and real != dest.suffix.lower():
+                        fixed = dest.with_suffix(real)
+                        if not fixed.exists():
+                            dest.rename(fixed)
+                            dest = fixed
+                dests[i] = dest
+                job.files[i] = str(dest.resolve())
+                if i == 0:
+                    job.path, job.filename = job.files[0], dest.name
+                finished_bytes += dest.stat().st_size
+                job.items_done += 1
+        finally:
+            self._reserved.difference_update(names)
+
     async def _run(self, job: Job, previous: Optional[asyncio.Task] = None) -> None:
         reserved_name = None
         try:
@@ -332,12 +376,14 @@ class JobManager:
             async with self._resolve_sem:
                 job.status = S.RESOLVING
                 media = await self._extract(job.input)
-                size = media.size_hint if media.kind == "ytdlp" else await probe_size(self._client, media.url, media.headers)
+                size = media.size_hint if media.kind in ("ytdlp", "gallery") else await probe_size(self._client, media.url, media.headers)
             self._media[job.id] = media
             job.platform, job.title, job.author = media.platform, media.title, media.author
             job.media_id = media.media_id
             job.watermark_free = media.watermark_free
-            job.bytes_total = size
+            job.bytes_total = None if media.kind == "gallery" else size      # a gallery's size is only an estimate
+            job.kind = "gallery" if media.kind == "gallery" else "video"
+            job.items_total = len(media.items)
             job.lane = choose_lane(size)
 
             # 2) already downloaded? ask once (holds no download slot)
@@ -362,25 +408,28 @@ class JobManager:
             job.status = S.WAITING
             async with self._lane_sem[job.lane]:
                 job.status = S.DOWNLOADING
-                dest = self._pick_destination(job, media, suffix)
-                reserved_name = dest.name
-                self._reserved.add(reserved_name)
-                job.filename = dest.name
-                job.path = str(dest.resolve())
-                part = dest.with_name(dest.name + ".part")
-                job.bytes_done = part.stat().st_size if part.exists() else 0
-
-                def progress(done: int, total):
-                    job.bytes_done = done
-                    if total:
-                        job.bytes_total = total
-
-                if media.kind == "ytdlp":
-                    finished = await download_with_ytdlp(media, dest, progress)
-                    if finished != dest:                 # yt-dlp may end up with another extension
-                        job.filename, job.path = finished.name, str(finished.resolve())
+                if media.kind == "gallery":
+                    await self._download_gallery(job, media, suffix)
                 else:
-                    await download_file(self._client, media.url, dest, media.headers, progress)
+                    dest = self._pick_destination(job, media, suffix)
+                    reserved_name = dest.name
+                    self._reserved.add(reserved_name)
+                    job.filename = dest.name
+                    job.path = str(dest.resolve())
+                    part = dest.with_name(dest.name + ".part")
+                    job.bytes_done = part.stat().st_size if part.exists() else 0
+
+                    def progress(done: int, total):
+                        job.bytes_done = done
+                        if total:
+                            job.bytes_total = total
+
+                    if media.kind == "ytdlp":
+                        finished = await download_with_ytdlp(media, dest, progress)
+                        if finished != dest:                 # yt-dlp may end up with another extension
+                            job.filename, job.path = finished.name, str(finished.resolve())
+                    else:
+                        await download_file(self._client, media.url, dest, media.headers, progress)
             history.record(media.platform, media.media_id, media.title, job.path)
             job.status = S.DONE
         except asyncio.CancelledError:

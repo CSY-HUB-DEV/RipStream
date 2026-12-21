@@ -3,8 +3,8 @@
 A **local-first** tool for downloading media from social platforms, built step by step.
 Runs on your own computer and is reachable only from that computer.
 
-> **Status: Step 5 of 7: Douyin, Xiaohongshu, Weibo, X and Bilibili videos, in mixed batches, from a web page.**
-> Images/live photos and Docker come in later steps (see [Roadmap](#roadmap)).
+> **Status: Step 6 of 7: videos, pictures and live photos from Douyin, Xiaohongshu, Weibo, X and Bilibili, in mixed batches, from a web page.**
+> Docker and the final README come in step 7 (see [Roadmap](#roadmap)).
 
 ## Features (so far)
 
@@ -14,6 +14,7 @@ Runs on your own computer and is reachable only from that computer.
 - Resumes from a partial `.part` file if a download is interrupted
 - If no clean version can be found, the job is **flagged `needs_decision`** and waits: you choose
   *download watermarked anyway* or *skip*. Other jobs keep going meanwhile.
+- **Pictures and live photos too:** a picture post is saved as numbered files; a live photo is saved as its MP4 clip
 - **Five platforms, mixed freely:** Douyin, Xiaohongshu, Weibo, X and Bilibili links can be pasted together in one batch and are detected automatically
 - **A web page** at `http://127.0.0.1:8003`: paste links, see at a glance what is downloading, waiting, failed or done, and act on each link with buttons
 - **Duplicate warning:** a video you already downloaded is flagged and waits for your choice (*download again* or *skip*)
@@ -27,11 +28,11 @@ Runs on your own computer and is reachable only from that computer.
 
 | Platform | Videos | Images | Live photos | Notes |
 |---|---|---|---|---|
-| Douyin | ✅ | ⏳ step 6 | ⏳ step 6 | clean (no watermark) file when available; cookies refreshed automatically |
-| Xiaohongshu | ✅ | ⏳ step 6 | ⏳ step 6 | original video without watermark; some notes need cookies |
-| Weibo | ✅ | ⏳ step 6 | n/a | through yt-dlp; many videos need cookies |
-| X (Twitter) | ✅ | ⏳ step 6 | n/a | through yt-dlp; first video of a post |
-| Bilibili | ✅ | n/a | n/a | through yt-dlp; needs ffmpeg; best quality available |
+| Douyin | ✅ | ✅ | ✅ | clean (no watermark) file when available; cookies refreshed automatically |
+| Xiaohongshu | ✅ | ✅ | ✅ | original video without watermark; needs a login (see section 6) |
+| Weibo | ✅ | ✅ | n/a | videos through yt-dlp, pictures through gallery-dl; many posts need cookies |
+| X (Twitter) | ✅ | ✅ | n/a | videos through yt-dlp, pictures through gallery-dl; first video of a post |
+| Bilibili | ✅ | best effort | n/a | through yt-dlp; needs ffmpeg; best quality available |
 
 ✅ = built, ⏳ = not built yet. "Built" means written and unit-tested with a simulated network; live behaviour depends on each platform, so report what you find.
 
@@ -196,7 +197,7 @@ Everything else works as before: queue lanes, pause, resume, cancel, retry, dupl
 
 | Platform | How it is read | Optional cookies file | Good to know |
 |---|---|---|---|
-| Xiaohongshu | the tool reads the note page itself (yt-dlp as a backup) | `cookies/xiaohongshu.txt` (use this exact name for rednote.com links too) | gives the **original video without watermark**. The site usually **asks you to log in** (links often open on `rednote.com`), so press **Sign in to Xiaohongshu** at the top of the page once (see below). Share links carry a token that can expire. Image notes come in step 6. |
+| Xiaohongshu | the tool reads the note page itself (yt-dlp as a backup) | `cookies/xiaohongshu.txt` (use this exact name for rednote.com links too) | gives the **original video without watermark**. The site usually **asks you to log in** (links often open on `rednote.com`), so press **Sign in to Xiaohongshu** at the top of the page once (see below). Share links carry a token that can expire. Picture notes and live photos are saved too. |
 | Weibo | yt-dlp | `cookies/weibo.txt` | many videos only play for logged-in visitors, so add cookies if a link fails. Mobile `m.weibo.cn` links are converted on a best-effort basis. |
 | X | yt-dlp | `cookies/x.txt` | public posts usually work. Protected or age-restricted posts need cookies. A post with several videos gives you the first one. |
 | Bilibili | yt-dlp | `cookies/bilibili.txt` | needs **ffmpeg**. Logged-in cookies unlock the highest qualities. Several parts of one video are separate links (`?p=2`). |
@@ -227,7 +228,41 @@ remove anything from them.
 **Progress and large files:** for these platforms the progress bar covers picture and sound together. The queue picks the lane from the size the platform reports
 (unknown size goes to the one-at-a-time lane). Pause and resume continue from the partial download, and cancel deletes the unfinished pieces.
 
-### 7. Download a Douyin video
+### 7. Pictures and live photos
+
+Paste a picture post exactly like a video link. The tool notices what the post contains.
+
+- **One link, several files.** A post with 9 pictures becomes 9 files in your save folder, numbered in order:
+  `Title_id_01.jpg`, `Title_id_02.jpg`, and so on. The row shows how many files there are ("3 of 9 files") and one progress bar for the whole post.
+- **Live photos are saved as their MP4 clip only**, not as a still picture plus a clip. A post that mixes pictures and live photos gives you a mix of `.jpg`/`.webp` and `.mp4` files.
+- **File types are checked.** Websites often serve a different picture format than the address suggests, so the tool looks inside each file and gives it the right ending (`.jpg`, `.png`, `.webp`, `.gif`, `.heic`, `.avif`).
+- **Same controls as videos.** Pause, resume, cancel, retry and the duplicate warning all work. Files that already finished are kept and skipped, so **Retry** or **Resume** only fetches what is missing. Cancel removes unfinished pieces but keeps finished files.
+- **Duplicates.** The first file of the post is what the tool remembers. Choosing *Download again* saves a second set with `(1)` in the names.
+- **The path** shown on a finished row is the first file. All the files sit together in the same flat folder.
+
+| Platform | Pictures come from | Notes |
+|---|---|---|
+| Douyin | the post's own data | clean pictures, live photos as MP4 |
+| Xiaohongshu | the note's own data | needs your login (section 6); live photos as MP4 |
+| Weibo, X, Bilibili | gallery-dl, used when yt-dlp finds no video | cookies may be needed for private or sensitive posts; Bilibili is best effort |
+
+**Install:** run `pip install -r requirements.txt` again. It now includes **gallery-dl**.
+
+**Douyin live photos.** Douyin's mobile share page leaves out the video clip of a live photo, so for every Douyin **picture post** the tool also opens the
+full web page in its own Chrome (the same separate profile used for cookies) and uses the clip from there. This needs Playwright (section 5) and adds
+roughly 15 seconds to each Douyin picture post. If the browser can't be used, you still get the plain pictures. To turn the lookup off, set `DOUYIN_LIVE_LOOKUP=0`.
+
+**If a live photo comes out as a plain picture instead of an MP4:** the tool did not find the video clip in that post's data. Run
+
+```bash
+python diagnose_pictures.py "<the link or share text>"
+```
+
+It prints how the post is laid out (the names of the fields in each picture, and where it looks for a clip). It prints no cookie values, so
+it is safe to paste when asking for help. This works for Douyin and Xiaohongshu links. For Douyin, add `--web` (`python diagnose_pictures.py --web "<link>"`) to also
+show what the full web page returns.
+
+### 8. Download a Douyin video
 
 1. In the Douyin app or website, tap **Share → Copy link**.
 2. On `/docs`, open **`POST /api/jobs`** → **Try it out**.
@@ -244,7 +279,7 @@ remove anything from them.
 
 **See everything at once:** `GET /api/jobs` lists all jobs from this session.
 
-### 8. Download many links at once
+### 9. Download many links at once
 
 1. On `/docs`, open **`POST /api/jobs/bulk`** → **Try it out**.
 2. Put every link (or full share text) in the list, one per line of the list, and press **Execute**:
@@ -275,7 +310,7 @@ You can still use `POST /api/jobs` for one link at a time; it goes through the s
 
 You can change the numbers (see [Configuration](#configuration)), for example to run 2 large downloads at once.
 
-### 9. Pause, resume, cancel and retry
+### 10. Pause, resume, cancel and retry
 
 Every link (job) has its own controls. On `/docs`, open the action, press **Try it out**, paste the job's `id`, and **Execute**.
 
@@ -297,7 +332,7 @@ instead of starting over. A cancelled job starts from scratch if you retry it.
 Rules: you can't pause a finished job, resume one that isn't paused, or retry one that hasn't failed or been cancelled. The tool
 answers with a short message explaining why instead of doing anything.
 
-### 10. Understanding job statuses
+### 11. Understanding job statuses
 
 | status | meaning | what you do |
 |---|---|---|
@@ -327,7 +362,7 @@ Other jobs keep downloading while one waits for your decision.
 **When a job `failed`:** nothing is retried automatically. Fix the cause (see below), then use `POST /api/jobs/{job_id}/retry`
 (or `POST /api/jobs/retry-failed` for all of them). If a large download was interrupted, the retry **continues from where it stopped**.
 
-### 11. Troubleshooting
+### 12. Troubleshooting
 
 | What you see | Likely cause and fix |
 |---|---|
@@ -338,14 +373,15 @@ Other jobs keep downloading while one waits for your decision.
 | `...asked for a login before showing this note` | Press **Sign in to Xiaohongshu** at the top of the page, log in once in the window, close it, then press **Retry** (section 6). Without Playwright, export your cookies by hand instead and save them as `cookies/xiaohongshu.txt`. |
 | `Xiaohongshu did not return the note` | The share link may have expired: copy a fresh one from the app. Otherwise add `cookies/xiaohongshu.txt` (section 6). |
 | `Try adding your cookies for this site` | Export cookies for that platform and save them as shown in section 6, then press **Retry**. |
-| `This is an image post` | Image and live-photo posts are not supported yet (step 6). |
+| `This picture post has no downloadable pictures` / `This note has no downloadable pictures or video` | The post contains nothing the tool can save. Try the link in your browser to check it still exists. |
+| `gallery-dl is not installed` | Run `pip install -r requirements.txt` again (it now includes gallery-dl), then press **Retry**. |
 | Job is `done` but you can't find the file | Open `GET /api/health` and look at `download_dir`, or read the job's `path`. |
 | Anything else | Run `python diagnose.py "<your link or share text>"` and read the output. It shows what each stage sees and never prints cookie values, so it is safe to share when asking for help. |
 
 Douyin changes its site often, so a link that worked last week may need a fresh cookie file or an updated yt-dlp
 (`pip install -U yt-dlp`).
 
-### 12. Good to know
+### 13. Good to know
 
 - The tool only listens on your own computer (`127.0.0.1`) and has **no login**. Keep it that way; see [Security](#️-security-there-is-no-login).
 - Very large files (several GB) are streamed to disk in small pieces, so they won't exhaust your memory, and they download one at a time.
@@ -431,6 +467,7 @@ Environment variables (all optional):
 | `COOKIE_SIGNIN_SECONDS` | `600` | longest a *Sign in* window may stay open |
 | `XIAOHONGSHU_SIGNIN_URL` | `https://www.rednote.com/` | the site opened by *Sign in to Xiaohongshu* (use `https://www.xiaohongshu.com/` in mainland China) |
 | `COOKIE_PROFILE_DIR` | `./cookies/browser-profile` | the separate browser profile used for refreshing |
+| `DOUYIN_LIVE_LOOKUP` | `1` | set to `0` to skip the browser lookup that finds Douyin live-photo clips |
 
 ## ⚠️ Security: there is no login
 
@@ -449,7 +486,7 @@ python -m pytest -q
 
 - Douyin changes its pages and signing often. When it breaks, the error says whether the
   share-page method or the yt-dlp fallback failed. Updating yt-dlp (`pip install -U yt-dlp`) often helps.
-- Image posts and live photos are not supported yet (step 6). A post with several videos gives you only the first.
+- A post with several **videos** gives you only the first one (several pictures are fine). Pictures and live photos for Weibo, X and Bilibili depend on gallery-dl.
 - Not tested against live traffic from any platform. Please report what happens on your first real links, with the full error text.
 - Weibo, X and Bilibili depend on yt-dlp. When one breaks, `pip install -U yt-dlp` is the first thing to try.
 - Cookie refresh is automatic for Douyin only. Cookies for the other platforms are exported by hand.
@@ -461,7 +498,7 @@ python -m pytest -q
 - [x] **3.** Pause / resume / cancel per item, plus one-click retry for failed items
 - [x] **4.** Web UI: batch paste, live progress, status groups, retry buttons, duplicate prompt, watermark decision buttons
 - [x] **5.** More platforms: Weibo, Xiaohongshu, X, Bilibili (mixed batches)
-- [ ] **6.** Images and live photos (MP4)
+- [x] **6.** Images and live photos (MP4)
 - [ ] **7.** Dockerfile and final README
 
 ## Responsible use

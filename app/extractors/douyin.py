@@ -21,8 +21,11 @@ from typing import Any, Optional
 
 import httpx
 
+from .. import config
+from .. import cookies as _cookies
 from ..errors import ExtractionError
-from ..models import MediaInfo
+from ..gallery import find_clip_url, guess_image_ext
+from ..models import MediaInfo, MediaItem
 
 MOBILE_UA = (
     "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 "
@@ -157,6 +160,35 @@ def candidate_urls(item: dict) -> tuple[list[str], list[str]]:
     return clean, watermarked
 
 
+def gallery_items(item: dict) -> list:
+    """The files of a picture post. A live photo is saved as its video clip only."""
+    items = []
+    for image in item.get("images") or []:
+        clip = find_clip_url(image)
+        if clip:
+            items.append(MediaItem(clip.replace("http://", "https://").replace("playwm", "play"), ".mp4", "video"))
+            continue
+        urls = image.get("url_list") or []
+        if urls:
+            link = urls[0].replace("http://", "https://")
+            items.append(MediaItem(link, guess_image_ext(link), "image"))
+    return items
+
+
+async def _with_live_clips(aweme_id: str, files: list) -> list:
+    """The mobile share page leaves out the video clips of live photos. Ask the full web page (through
+    the tool's own browser) and use its picture list if it has clips. On any problem, keep the plain pictures."""
+    if not config.DOUYIN_LIVE_LOOKUP or not _cookies.playwright_available():
+        return files
+    try:
+        from . import douyin_web
+        detail = await douyin_web.fetch_detail(aweme_id)
+    except Exception:
+        return files
+    better = gallery_items(detail) if detail else []
+    return better if any(f.kind == "video" for f in better) else files
+
+
 def load_cookies(path: Path) -> Optional[MozillaCookieJar]:
     if not path.exists():
         return None
@@ -219,15 +251,20 @@ async def _via_share_page(client: httpx.AsyncClient, aweme_id: str) -> MediaInfo
             f"{e} [share page: HTTP {r.status_code}, {len(r.text)} bytes, host {r.url.host}]"
         ) from e
 
-    if item.get("images"):
-        raise ExtractionError(
-            "This is an image post. Images/live photos are added in step 6 of the build."
-        )
-
-    clean, watermarked = candidate_urls(item)
     media_headers = {"User-Agent": MOBILE_UA, "Referer": "https://www.douyin.com/"}
     title = (item.get("desc") or "").strip() or "douyin"
     author = ((item.get("author") or {}).get("nickname")) or "unknown"
+
+    if item.get("images"):
+        files = gallery_items(item)
+        if not files:
+            raise ExtractionError("This picture post has no downloadable pictures.")
+        if not any(f.kind == "video" for f in files):
+            files = await _with_live_clips(aweme_id, files)
+        return MediaInfo("douyin", aweme_id, title, author, files[0].url, True, media_headers,
+                         kind="gallery", items=files, size_hint=len(files) * 4_000_000)
+
+    clean, watermarked = candidate_urls(item)
 
     good = await _first_working(client, clean, media_headers)
     if good:

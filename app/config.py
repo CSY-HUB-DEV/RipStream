@@ -40,6 +40,8 @@ COOKIE_RETRY_MINUTES = float(os.getenv("COOKIE_RETRY_MINUTES", "10"))    # minim
 COOKIE_SETTLE_SECONDS = float(os.getenv("COOKIE_SETTLE_SECONDS", "8"))   # how long the hidden browser waits on douyin.com
 COOKIE_SIGNIN_SECONDS = int(os.getenv("COOKIE_SIGNIN_SECONDS", "600"))   # longest the visible window may stay open
 COOKIE_PROFILE_DIR = Path(os.getenv("COOKIE_PROFILE_DIR", BASE_DIR / "cookies" / "browser-profile"))
+# Douyin picture posts: also open the full web page in the browser to find live-photo video clips (adds ~15 s per post).
+DOUYIN_LIVE_LOOKUP = os.getenv("DOUYIN_LIVE_LOOKUP", "1").lower() not in ("0", "false", "no")
 
 # Sites where you can sign in through a browser window opened by the tool.
 COOKIE_SITE_URLS = {

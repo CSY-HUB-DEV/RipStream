@@ -49,6 +49,13 @@ async def extract_other(platform: str, url: str) -> MediaInfo:
         from . import xiaohongshu
         return await xiaohongshu.extract(url, cookies)
     if platform in ("weibo", "x", "bilibili"):
-        from . import ytdlp_sites
-        return await ytdlp_sites.extract(platform, url, cookies)
+        from . import galleries, ytdlp_sites
+        try:
+            return await ytdlp_sites.extract(platform, url, cookies)
+        except ExtractionError as video_error:
+            # No video there? It may be a post with pictures.
+            try:
+                return await galleries.extract(platform, url, cookies)
+            except ExtractionError as picture_error:
+                raise ExtractionError(f"{video_error} (Looking for pictures instead: {picture_error})") from picture_error
     raise ExtractionError(f"No extractor for {platform}.")

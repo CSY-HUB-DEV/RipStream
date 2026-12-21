@@ -174,8 +174,9 @@ function progressText(r, job, pct) {
     r.last = { t: now, bytes: job.bytes_done };
   }
   const parts = [];
-  if (pct != null) parts.push(`${pct.toFixed(0)}%`);
-  parts.push(job.bytes_total ? `${fmt(job.bytes_done)} of ${fmt(job.bytes_total)}` : fmt(job.bytes_done));
+  if (job.items_total) parts.push(`${job.items_done} of ${job.items_total} files`);
+  else if (pct != null) parts.push(`${pct.toFixed(0)}%`);
+  parts.push(job.bytes_total && !job.items_total ? `${fmt(job.bytes_done)} of ${fmt(job.bytes_total)}` : fmt(job.bytes_done));
   if (r.speed > 0) parts.push(`${fmt(r.speed)}/s`);
   return parts.join(', ');
 }
@@ -192,7 +193,7 @@ function statusText(r, job, pct) {
     case 'failed': return job.error || 'Download failed';
     case 'cancelled': return 'Cancelled';
     case 'skipped': return 'Skipped. You chose not to download this video again.';
-    case 'done': return job.path || 'Saved';
+    case 'done': return job.items_total > 1 ? `${job.items_total} files saved, starting with ${job.path}` : (job.path || 'Saved');
     default: return job.status;
   }
 }
@@ -203,19 +204,22 @@ function updateRow(r, job) {
   r.title.textContent = job.title || link;
   r.title.title = job.title ? link : '';
 
-  const chipSig = `${job.platform}|${job.lane}|${job.watermark_free}|${job.author}`;
+  const chipSig = `${job.platform}|${job.lane}|${job.watermark_free}|${job.author}|${job.items_total}`;
   if (r.chipSig !== chipSig) {
     r.chipSig = chipSig;
     r.chips.replaceChildren(...[
       job.platform && el('span', { class: 'chip', text: cap(job.platform) }),
-      job.lane && el('span', { class: 'chip', text: job.lane === 'large' ? 'Large file' : 'Small file' }),
+      job.kind === 'gallery' && el('span', { class: 'chip', text: `${job.items_total} ${job.items_total === 1 ? 'file' : 'files'}` }),
+      job.lane && job.kind !== 'gallery' && el('span', { class: 'chip', text: job.lane === 'large' ? 'Large file' : 'Small file' }),
       job.watermark_free === false && el('span', { class: 'chip warn', text: 'Watermarked' }),
       job.author && el('span', { text: job.author }),
     ].filter(Boolean));
   }
 
   if (job.status !== 'downloading') { r.last = null; r.speed = 0; }
-  const pct = job.bytes_total ? Math.min(100, (job.bytes_done / job.bytes_total) * 100) : null;
+  const pct = job.items_total
+    ? Math.min(100, (job.items_done / job.items_total) * 100)
+    : job.bytes_total ? Math.min(100, (job.bytes_done / job.bytes_total) * 100) : null;
   r.detail.textContent = statusText(r, job, pct);
   r.detail.className = job.status === 'failed' ? 'detail err' : 'detail';
 
@@ -312,7 +316,7 @@ function showXhs(c) {
     chip.className = 'chip ok';
     chip.textContent = `Xiaohongshu cookies saved (${age})`;
     chip.title = 'If a link still asks you to log in, press Sign in to Xiaohongshu again.';
-  } else {  
+  } else {
     chip.className = 'chip warn';
     chip.textContent = 'Xiaohongshu: not signed in';
     chip.title = 'Xiaohongshu usually needs you to be logged in. Press Sign in to Xiaohongshu.';

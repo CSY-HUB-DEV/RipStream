@@ -18,11 +18,16 @@ hand-exported cookie files.
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from pathlib import Path
 from typing import Dict, Optional
 
 from . import config
+
+
+# Only one thing may use a browser profile at a time (cookie refresh, sign-in, live-photo lookups).
+BROWSER_LOCK = threading.Lock()
 
 
 class CookieRefreshError(Exception):
@@ -130,6 +135,11 @@ def _refresh_sync(visible: bool, settle_seconds: float, signin_seconds: int, pla
         return cookies
 
 
+def _locked_refresh(*args):
+    with BROWSER_LOCK:
+        return _refresh_sync(*args)
+
+
 class _Site:
     """Bookkeeping for one platform."""
 
@@ -195,7 +205,7 @@ class CookieManager:
             site.last_attempt = time.time()
             try:
                 cookies = await asyncio.to_thread(
-                    _refresh_sync, visible, config.COOKIE_SETTLE_SECONDS, config.COOKIE_SIGNIN_SECONDS, platform
+                    _locked_refresh, visible, config.COOKIE_SETTLE_SECONDS, config.COOKIE_SIGNIN_SECONDS, platform
                 )
                 if not cookies:
                     raise CookieRefreshError("The browser returned no cookies.")

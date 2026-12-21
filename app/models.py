@@ -2,7 +2,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import List, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class JobStatus(str, Enum):
@@ -20,6 +20,15 @@ class JobStatus(str, Enum):
 
 
 @dataclass
+class MediaItem:
+    """One file of a picture post: a picture, or the video clip of a live photo."""
+    url: str
+    ext: str                      # best guess, e.g. ".jpg" (fixed after download by looking at the file)
+    kind: str = "image"           # "image" or "video"
+    headers: dict = field(default_factory=dict)
+
+
+@dataclass
 class MediaInfo:
     platform: str
     media_id: str
@@ -33,6 +42,7 @@ class MediaInfo:
     ext: str = ".mp4"
     cookies: Optional[str] = None     # cookies file used for the lookup (reused for the download)
     size_hint: Optional[int] = None   # file size in bytes when the platform tells us up front
+    items: List[MediaItem] = field(default_factory=list)   # the files of a picture post (kind == "gallery")
 
 
 class Job(BaseModel):
@@ -51,6 +61,10 @@ class Job(BaseModel):
     path: Optional[str] = None      # full location of the saved file
     bytes_done: int = 0
     bytes_total: Optional[int] = None
+    kind: Optional[str] = None      # "video" or "gallery" (a post with several pictures / live photos)
+    items_total: int = 0            # files in a gallery
+    items_done: int = 0
+    files: List[str] = Field(default_factory=list)   # full paths of a gallery's files
     error: Optional[str] = None
 
 
